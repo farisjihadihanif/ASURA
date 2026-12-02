@@ -428,7 +428,7 @@ def handle_intent_clarification_choice(
 
     chosen_code = None
 
-    # 1. Cek kecocokan langsung kode surat (misal "SP-MAG", "SR-MAG", "SI-MAG")
+    # 1. Cek kecocokan langsung kode surat (misal "SI-MAG", "SI-PKL", "SK-MK")
     for cand in candidate_intents:
         if cleaned.upper() == cand or cand.lower() in cleaned_lower:
             chosen_code = cand

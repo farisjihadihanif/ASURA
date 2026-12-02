@@ -84,7 +84,8 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
     semester_mhs = getattr(requester, "semester_aktif", "-")
     tahun_akademik = getattr(requester, "tahun_akademik", "-")
     jabatan_pemohon = ", ".join(getattr(requester, "jabatan_struktural", None) or []) if is_lecturer else ""
-    nomor_resmi = surat_req.nomor_surat_resmi or f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/FT/2026"
+    fakultas_code = getattr(surat_req.requester_fakultas, "id", None) or "UNIV"
+    nomor_resmi = surat_req.nomor_surat_resmi or f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/{fakultas_code}/{timezone.now().year}"
     payload = surat_req.payload_data or {}
     nama_surat = str(payload.get("judul_surat") or surat_req.kode_surat.nama_surat or "SURAT KETERANGAN RESMI")
     id_word = "NIP" if is_lecturer else "NIM"
@@ -200,7 +201,8 @@ def _ensure_pdf_on_disk(surat_req: SuratRequest) -> str:
         is_lecturer = surat_req.requester_role == "LECTURER"
         prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "Teknik Informatika"
         fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "Sains dan Teknologi")
-        nomor_resmi = surat_req.nomor_surat_resmi or f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/FT/2026"
+        fakultas_code = getattr(surat_req.requester_fakultas, "id", None) or "UNIV"
+        nomor_resmi = surat_req.nomor_surat_resmi or f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/{fakultas_code}/{timezone.now().year}"
         id_word = "NIP" if is_lecturer else "NIM"
         effective_content = (
             (surat_req.final_approved_content or "").strip()

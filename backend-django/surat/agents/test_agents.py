@@ -105,13 +105,13 @@ class TestSlotMemory(unittest.TestCase):
     def test_missing_fields_detection(self):
         fields = [
             {"field": "instansi_tujuan", "label": "Instansi Tujuan"},
-            {"field": "posisi_dilamar", "label": "Posisi"},
+            {"field": "posisi_magang", "label": "Posisi"},
             {"field": "tanggal_mulai", "label": "Tanggal Mulai"},
         ]
-        mgr = SlotMemoryManager("SP-MAG", fields, {"instansi_tujuan": "PT Telkom"})
+        mgr = SlotMemoryManager("SI-MAG", fields, {"instansi_tujuan": "PT Telkom"})
         missing = mgr.get_missing_fields()
         missing_names = [item["field"] for item in missing]
-        self.assertIn("posisi_dilamar", missing_names)
+        self.assertIn("posisi_magang", missing_names)
         self.assertIn("tanggal_mulai", missing_names)
         self.assertNotIn("instansi_tujuan", missing_names)
         self.assertFalse(mgr.is_complete())
@@ -143,7 +143,7 @@ class TestPrompts(unittest.TestCase):
             "Gunakan format salam pembuka formal",
         ]
         fields = [{"field": "instansi_tujuan", "label": "Instansi", "type": "string", "description": "Tujuan"}]
-        prompt = build_system_prompt("SP-MAG", fields, style_rules=style_rules)
+        prompt = build_system_prompt("SI-MAG", fields, style_rules=style_rules)
         # Hitung kemunculan
         self.assertEqual(prompt.count("Gunakan format salam pembuka formal"), 1)
         self.assertIn("Sebutkan divisi HRD secara lengkap", prompt)
@@ -153,20 +153,18 @@ class TestLetterAgent(unittest.TestCase):
     def setUp(self):
         self.agent = SuratDraftingAgent(api_key="mock-api-key")
 
-    def test_load_all_10_surat_types(self):
-        all_codes = [
-            "SK-KUL", "SK-BEA", "SP-TRA", "SP-SKC", "SI-SUR",
-            "SP-TAS", "SP-MAG", "SI-MAG", "SR-BEA", "SR-MAG"
-        ]
-        for kode in all_codes:
+    def test_load_all_16_catalog_surat_types(self):
+        from surat.services.campus_catalog import CAMPUS_SURAT_CATALOG
+
+        self.assertEqual(len(CAMPUS_SURAT_CATALOG), 16)
+        for item in CAMPUS_SURAT_CATALOG:
+            kode = item["kode_surat"]
             fields = self.agent.get_required_fields_for_kode(kode)
             self.assertIsInstance(fields, list)
             self.assertGreater(len(fields), 0, f"Fields for {kode} should not be empty")
-            field_names = [f["field"] for f in fields]
-            if kode == "SK-KUL":
-                self.assertEqual(field_names, ["tujuan_keperluan"])
-            else:
-                self.assertIn("instansi_tujuan", field_names, f"{kode} must have instansi_tujuan")
+            expected_names = [f["field"] for f in item["required_payload_fields"]]
+            actual_names = [f["field"] for f in fields]
+            self.assertEqual(actual_names, expected_names, f"Field mismatch for {kode}")
 
     def test_fallback_unknown_code(self):
         fields = self.agent.get_required_fields_for_kode("UNKNOWN-CODE-99")
@@ -194,7 +192,7 @@ class TestLetterAgent(unittest.TestCase):
                     parsed = {
                         "extracted_payload": {
                             "instansi_tujuan": "PT Telkom",
-                            "posisi_dilamar": "Tidak disebutkan",
+                            "posisi_magang": "Tidak disebutkan",
                             "tanggal_mulai": "Tidak disebutkan",
                             "tanggal_selesai": "Tidak disebutkan",
                         },
@@ -213,7 +211,7 @@ class TestLetterAgent(unittest.TestCase):
         # Eksekusi draf dengan input yang tidak lengkap
         output = test_agent.draft_letter(
             user_prompt_context="Saya mau magang di Telkom",
-            kode_surat="SP-MAG"
+            kode_surat="SI-MAG"
         )
         
         # Panggilan ke LLM harus tepat 1 kali (melewati Self-Reflection kedua yang sia-sia)
@@ -228,10 +226,9 @@ class TestLetterAgent(unittest.TestCase):
                     parsed = {
                         "extracted_payload": {
                             "instansi_tujuan": "PT Telkom",
-                            "posisi_dilamar": "Backend Engineer",
+                            "posisi_magang": "Backend Engineer",
                             "tanggal_mulai": "2026-11-01",
                             "tanggal_selesai": "2027-01-31",
-                            "tujuan_keperluan": "Praktik magang industri",
                         },
                         "ai_original_draft": "Yth. Direktur PT Telkom Indonesia di Bandung dengan hormat kami mengajukan mahasiswa magang kerja resmi.",
                         "evaluation": {
@@ -246,10 +243,10 @@ class TestLetterAgent(unittest.TestCase):
         test_agent = SuratDraftingAgent(api_key="mock-key", client=mock_client)
         
         # Panggil re-draft dengan payload lama yang dilengkapi
-        prev_payload = {"instansi_tujuan": "PT Telkom", "tujuan_keperluan": "Praktik magang industri"}
+        prev_payload = {"instansi_tujuan": "PT Telkom"}
         output = test_agent.draft_letter_with_reflection(
             user_prompt_context="Posisi Backend Engineer dari 1 Nov 2026 sampai 31 Jan 2027",
-            kode_surat="SP-MAG",
+            kode_surat="SI-MAG",
             previous_draft="Draft lama",
             previous_payload=prev_payload,
             previous_score=6,
@@ -263,7 +260,7 @@ class TestLetterAgent(unittest.TestCase):
         """
         Validasi Perbaikan Bagian 1 #1:
         Saat Iterasi 1 sudah memiliki seluruh field wajib namun skor < 8 (misal karena gaya bahasa),
-        dan pada Iterasi 2 (Self-Reflection internal) LLM lupa menyalin salah satu field (posisi_dilamar),
+        dan pada Iterasi 2 (Self-Reflection internal) LLM lupa menyalin salah satu field (posisi_magang),
         merge_payload_slots tetap mempertahankan nilai dari Iterasi 1 dan tidak menurunkan skor.
         """
         pass1_resp = MagicMock()
@@ -271,16 +268,13 @@ class TestLetterAgent(unittest.TestCase):
         pass1_resp.text = json.dumps({
             "extracted_payload": {
                 "instansi_tujuan": "PT Telkom Indonesia",
-                "tujuan_keperluan": "Magang Industri",
-                "posisi_dilamar": "AI Engineer Intern",
+                "posisi_magang": "AI Engineer Intern",
                 "tanggal_mulai": "2026-07-01",
                 "tanggal_selesai": "2026-12-31",
             },
             "ai_original_draft": "Draf pertama semua parameter lengkap tapi bahasanya kurang baku.",
             "evaluation": {
-                "is_complete": True,
                 "self_critique_score": 6,
-                "missing_fields": [],
                 "revision_notes": ["Perbaiki kalimat pembuka agar lebih formal."],
             },
         })
@@ -290,16 +284,13 @@ class TestLetterAgent(unittest.TestCase):
         pass2_resp.text = json.dumps({
             "extracted_payload": {
                 "instansi_tujuan": "PT Telkom Indonesia",
-                "tujuan_keperluan": "Magang Industri",
-                "posisi_dilamar": "Tidak disebutkan",  # LLM lupa menyalin di iterasi 2
+                "posisi_magang": "Tidak disebutkan",  # LLM lupa menyalin di iterasi 2
                 "tanggal_mulai": "2026-07-01",
                 "tanggal_selesai": "2026-12-31",
             },
             "ai_original_draft": "Dengan hormat, bersama surat ini kami mengajukan permohonan magang resmi.",
             "evaluation": {
-                "is_complete": True,
                 "self_critique_score": 9,
-                "missing_fields": [],
                 "revision_notes": [],
             },
         })
@@ -310,12 +301,12 @@ class TestLetterAgent(unittest.TestCase):
         agent = SuratDraftingAgent(client=mock_client, api_key="mock-api-key")
         result = agent.draft_letter(
             user_prompt_context="Saya mau magang di PT Telkom Indonesia sebagai AI Engineer Intern 1 Juli - 31 Des 2026",
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
             style_rules=[],
         )
 
         final_payload = result.to_payload_dict()
-        self.assertEqual(final_payload["posisi_dilamar"], "AI Engineer Intern")
+        self.assertEqual(final_payload["posisi_magang"], "AI Engineer Intern")
         self.assertEqual(result.evaluation.self_critique_score, 9)
 
     def test_http_429_rate_limit_triggers_fallback_model(self):
@@ -333,14 +324,11 @@ class TestLetterAgent(unittest.TestCase):
         fallback_resp.parsed = None
         fallback_resp.text = json.dumps({
             "extracted_payload": {
-                "instansi_tujuan": "BPJS Kesehatan",
-                "tujuan_keperluan": "Perpanjangan kepesertaan",
+                "keperluan_surat": "Perpanjangan kepesertaan BPJS Kesehatan",
             },
-            "ai_original_draft": "Surat Keterangan Aktif Kuliah untuk keperluan BPJS Kesehatan.",
+            "ai_original_draft": "Surat Keterangan Masih Kuliah untuk keperluan perpanjangan BPJS Kesehatan.",
             "evaluation": {
-                "is_complete": True,
                 "self_critique_score": 9,
-                "missing_fields": [],
                 "revision_notes": [],
             },
         })
@@ -350,8 +338,8 @@ class TestLetterAgent(unittest.TestCase):
 
         agent = SuratDraftingAgent(client=mock_client, api_key="mock-api-key")
         result = agent.draft_letter(
-            user_prompt_context="Permohonan surat keterangan aktif kuliah untuk BPJS Kesehatan",
-            kode_surat="SK-KUL",
+            user_prompt_context="Permohonan surat keterangan masih kuliah untuk BPJS Kesehatan",
+            kode_surat="SK-MK",
             style_rules=[],
         )
 
@@ -395,7 +383,7 @@ class TestLetterAgent(unittest.TestCase):
         with unittest.mock.patch.dict(sys.modules, {"surat.models": mock_surat_models}):
             agent = SuratDraftingAgent(api_key="mock-api-key")
             rules = agent._load_active_style_rules(
-                "SK-KUL",
+                "SK-MK",
                 student_metadata={"fakultas": "Sains dan Matematika", "prodi": "Informatika"},
             )
 
@@ -437,7 +425,7 @@ class TestMemoryDiff(unittest.TestCase):
             "Dengan hormat, bersama ini kami menerangkan bahwa mahasiswa NIM 24060122130099 berstatus aktif."
         )
         diff_meta = agent.compute_text_diff(ai_draft, admin_edit)
-        evaluation = agent._build_heuristic_fallback_evaluation(diff_meta, "SK-KUL")
+        evaluation = agent._build_heuristic_fallback_evaluation(diff_meta, "SK-MK")
 
         self.assertNotIn("Andi Pratama", evaluation.extracted_rule)
         self.assertNotIn("24060122130099", evaluation.extracted_rule)
@@ -471,7 +459,7 @@ class TestMemoryDiff(unittest.TestCase):
         result = agent.compare_drafts(
             ai_original_draft="Kepada Yth. Direktur PT Telkom",
             final_approved_content="Yth. Direktur Utama PT Telkom Indonesia",
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
         )
 
         self.assertEqual(mock_client.models.generate_content.call_count, 2)
@@ -554,7 +542,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
             id=99,
             status="PENDING_APPROVAL",
             student=student,
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
         )
 
         with patch.dict(sys.modules, {"surat.models": mock_surat_models}):
@@ -570,23 +558,20 @@ class TestBackendIntegrationBridges(unittest.TestCase):
 
     def test_bagian2_item2_redraft_worker_check_detects_missing_slots_for_any_surat(self):
         """
-        Bagian 2 #2: Mengeksekusi logika persis `_execute_redraft_agent_worker` (views.py#L380-L384)
+        Bagian 2 #2: Mengeksekusi logika persis `_execute_redraft_agent_worker`
         terhadap keluaran `to_payload_dict()` dari `draft_letter_with_reflection`.
-        Jika masih ada field wajib pada surat non-magang (misal SK-KUL) yang belum terisi,
-        `has_null_required` di `_execute_redraft_agent_worker` terbukti bernilai True!
+        Jika masih ada field wajib pada surat non-magang (misal SK-MK) yang belum terisi,
+        `has_null_required` terbukti bernilai True!
         """
         mock_resp = MagicMock()
         mock_resp.parsed = None
         mock_resp.text = json.dumps({
             "extracted_payload": {
-                "instansi_tujuan": "BPJS Kesehatan",
-                "tujuan_keperluan": "Tidak disebutkan",  # Masih kosong!
+                "keperluan_surat": "Tidak disebutkan",  # Masih kosong!
             },
-            "ai_original_draft": "Surat keterangan aktif kuliah untuk keperluan BPJS Kesehatan.",
+            "ai_original_draft": "Surat keterangan masih kuliah untuk keperluan BPJS Kesehatan.",
             "evaluation": {
-                "is_complete": False,
                 "self_critique_score": 8,
-                "missing_fields": [],
                 "revision_notes": [],
             },
         })
@@ -595,16 +580,16 @@ class TestBackendIntegrationBridges(unittest.TestCase):
 
         agent = SuratDraftingAgent(client=mock_client, api_key="mock-key")
         draft_output = agent.draft_letter_with_reflection(
-            user_prompt_context="Instansi tujuannya BPJS Kesehatan",
-            kode_surat="SK-KUL",
+            user_prompt_context="Mohon buatkan surat masih kuliah",
+            kode_surat="SK-MK",
             previous_draft="Draf awal",
-            previous_payload={"instansi_tujuan": "Tidak disebutkan", "tujuan_keperluan": "Tidak disebutkan"},
+            previous_payload={"keperluan_surat": "Tidak disebutkan"},
             previous_score=5,
-            revision_notes=["Instansi dan keperluan belum ada"],
+            revision_notes=["Keperluan surat belum ada"],
             style_rules=[],
         )
 
-        # Simulasikan fungsi _execute_redraft_agent_worker persis seperti di views.py#L373-L384
+        # Simulasikan pengecekan _execute_redraft_agent_worker
         def _execute_redraft_agent_worker():
             structured_payload = draft_output.to_payload_dict()
             has_null_required = any(
@@ -629,9 +614,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
             },
             "ai_original_draft": "Surat keterangan dengan nomor polis asuransi POL-998877.",
             "evaluation": {
-                "is_complete": True,
                 "self_critique_score": 9,
-                "missing_fields": [],
                 "revision_notes": [],
             },
         })
@@ -794,23 +777,29 @@ class TestBackendIntegrationBridges(unittest.TestCase):
                 }
             ]
 
-            all_10_codes = [
-                "SK-KUL",
-                "SK-BEA",
-                "SP-TRA",
-                "SP-SKC",
-                "SP-TAS",
-                "SP-MAG",
-                "SR-BEA",
-                "SR-MAG",
+            all_15_official_codes = [
+                "SK-MK",
+                "SK-UKT",
+                "SK-BB",
+                "SK-HT",
+                "SK-TB",
+                "SK-PS",
+                "SK-LL",
+                "SI-TL",
+                "SI-PKL",
                 "SI-MAG",
-                "SI-SUR",
+                "SI-PMK",
+                "SI-SP",
+                "SI-PTA",
+                "SR-PNL",
+                "SR-BEA",
             ]
-            for code in all_10_codes:
+            student_lulus = dict(student_valid, status_akademik="LULUS", total_sks_lulus=144)
+            for code in all_15_official_codes:
                 # Tidak boleh ada satu pun yang melempar TypeError!
                 validators_mod.run_validators(
                     kode_surat=code,
-                    student_data=student_valid,
+                    student_data=student_lulus if code == "SK-LL" else student_valid,
                     payload={"kode_matkul": "IF4001"},
                     student_courses_data=courses_valid,
                 )
@@ -830,10 +819,10 @@ class TestBackendIntegrationBridges(unittest.TestCase):
 
         # 1. Uji extract_dynamic_fields_from_surat_type dengan format list of dicts (DB JSONField)
         fake_surat_type = types.SimpleNamespace(
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
             required_payload_fields=[
                 {"field": "instansi_tujuan", "description": "Perusahaan tujuan magang"},
-                {"field": "posisi_dilamar", "description": "Posisi magang"},
+                {"field": "posisi_magang", "description": "Posisi magang"},
             ],
         )
         extracted_dict = extract_dynamic_fields_from_surat_type(fake_surat_type)
@@ -841,7 +830,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
             extracted_dict,
             {
                 "instansi_tujuan": "Perusahaan tujuan magang",
-                "posisi_dilamar": "Posisi magang",
+                "posisi_magang": "Posisi magang",
             },
         )
 
@@ -849,7 +838,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         incomplete_draft = types.SimpleNamespace(
             extracted_payload={
                 "instansi_tujuan": "PT Telkom Indonesia",
-                "posisi_dilamar": "Tidak disebutkan",
+                "posisi_magang": "Tidak disebutkan",
             },
             evaluation=types.SimpleNamespace(
                 self_critique_score=9,
@@ -858,7 +847,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         )
         readiness_incomplete = evaluate_draft_readiness(
             draft_output=incomplete_draft,
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
             dynamic_fields_dict=extracted_dict,
         )
         self.assertFalse(readiness_incomplete["is_ready_for_approval"])
@@ -870,7 +859,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         complete_draft = types.SimpleNamespace(
             extracted_payload={
                 "instansi_tujuan": "PT Telkom Indonesia",
-                "posisi_dilamar": "AI Engineer Intern (Tidak disebutkan sub-unit spesifik pada pengumuman)",
+                "posisi_magang": "AI Engineer Intern (Tidak disebutkan sub-unit spesifik pada pengumuman)",
             },
             evaluation=types.SimpleNamespace(
                 self_critique_score=9,
@@ -879,7 +868,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         )
         readiness_complete = evaluate_draft_readiness(
             draft_output=complete_draft,
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
             dynamic_fields_dict=extracted_dict,
         )
         self.assertTrue(readiness_complete["is_ready_for_approval"])
@@ -890,7 +879,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         self.assertTrue(
             agent.is_draft_ready_for_approval(
                 complete_draft,
-                kode_surat="SR-MAG",
+                kode_surat="SI-MAG",
                 dynamic_fields_dict=extracted_dict,
             )
         )
@@ -905,18 +894,18 @@ class TestBackendIntegrationBridges(unittest.TestCase):
 
         req_fields = [
             {"field": "instansi_tujuan", "label": "Instansi Tujuan"},
-            {"field": "posisi_dilamar", "label": "Posisi Dilamar"},
+            {"field": "posisi_magang", "label": "Posisi Magang"},
             {"field": "tanggal_mulai", "label": "Tanggal Mulai"},
         ]
         slots = {
             "instansi_tujuan": "PT Telkom Indonesia",
-            "posisi_dilamar": "AI Engineer Intern (Tidak disebutkan sub-unit spesifik pada poster)",
+            "posisi_magang": "AI Engineer Intern (Tidak disebutkan sub-unit spesifik pada poster)",
             "tanggal_mulai": "Tidak disebutkan",
         }
         summary = format_slots_summary(slots, req_fields)
         self.assertIn('- instansi_tujuan (Label: Instansi Tujuan): "PT Telkom Indonesia" [TERSIMPAN DI MEMORI]', summary)
         self.assertIn(
-            '- posisi_dilamar (Label: Posisi Dilamar): "AI Engineer Intern (Tidak disebutkan sub-unit spesifik pada poster)" [TERSIMPAN DI MEMORI]',
+            '- posisi_magang (Label: Posisi Magang): "AI Engineer Intern (Tidak disebutkan sub-unit spesifik pada poster)" [TERSIMPAN DI MEMORI]',
             summary,
         )
         self.assertIn(
@@ -948,7 +937,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
             result = agent.compare_drafts(
                 ai_original_draft="Draf awal versi A.",
                 final_approved_content="Draf akhir versi B yang telah direvisi dosen.",
-                kode_surat="SK-KUL",
+                kode_surat="SK-MK",
             )
             self.assertTrue(result.is_significant)
             self.assertNotIn("24060122130099", result.extracted_rule)
@@ -971,10 +960,10 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         agent = SuratDraftingAgent(api_key="", client=None)
         res = agent.extract_slots_from_text(
             user_prompt_context="PT Telkom Indonesia",
-            kode_surat="SR-MAG",
+            kode_surat="SI-MAG",
             required_fields=[
                 {"field": "instansi_tujuan", "label": "Nama Instansi Tujuan"},
-                {"field": "posisi_dilamar", "label": "Posisi Magang"},
+                {"field": "posisi_magang", "label": "Posisi Magang"},
             ],
             current_slots={},
         )

@@ -112,7 +112,29 @@ class SuratExecutionTools:
             fakultas = getattr(surat_request, "requester_fakultas", None) or getattr(
                 getattr(surat_request, "student", None), "fakultas", None
             )
-            nomor_resmi = number_fn(surat_request.kode_surat, fakultas=fakultas)
+            prodi = getattr(surat_request, "requester_prodi", None) or getattr(
+                getattr(surat_request, "student", None), "prodi", None
+            )
+
+            if number_fn is number_service.generate_surat_number:
+                num_result = number_service.generate_surat_number_with_meta(
+                    surat_request.kode_surat,
+                    fakultas=fakultas,
+                    prodi=prodi,
+                    surat_request=surat_request,
+                )
+                nomor_resmi = num_result.nomor_surat_resmi
+                surat_request.nomor_surat_source = num_result.source
+                surat_request.external_number_ref_id = num_result.external_ref_id
+                if num_result.source == "LOCAL_FALLBACK" and surat_request.id:
+                    SuratAuditLog.objects.create(
+                        surat_request=surat_request,
+                        action_id="NUM_FB",
+                        action=f"ACADEMIC_NUMBER_FALLBACK_LOCAL: {num_result.fallback_reason or 'error'}"[:255],
+                    )
+            else:
+                nomor_resmi = number_fn(surat_request.kode_surat, fakultas=fakultas)
+
             if not nomor_resmi or not str(nomor_resmi).strip():
                 raise ValueError("Fungsi generate_surat_number mengembalikan nilai kosong.")
             return str(nomor_resmi).strip()
@@ -400,6 +422,8 @@ class SuratExecutionTools:
             surat_request.save(
                 update_fields=[
                     "nomor_surat_resmi",
+                    "nomor_surat_source",
+                    "external_number_ref_id",
                     "qr_verification_code",
                     "file_pdf_url",
                     "final_approved_content",

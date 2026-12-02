@@ -264,7 +264,7 @@ class SuratDraftingAgent:
             # Cek exact match
             if normalized_kode in raw_data and isinstance(raw_data[normalized_kode], list):
                 return raw_data[normalized_kode]
-            # Cek alias tanpa tanda hubung (misal SPMAG vs SP-MAG)
+            # Cek alias tanpa tanda hubung (misal SIMAG vs SI-MAG)
             clean_kode = normalized_kode.replace("-", "").replace("_", "")
             for k, val in raw_data.items():
                 if k.replace("-", "").replace("_", "") == clean_kode and isinstance(val, list):

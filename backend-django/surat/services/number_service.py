@@ -1,34 +1,35 @@
-from django.db import transaction
-from django.utils import timezone
-from ..models import SuratNumberCounter
+from typing import Any
+from .numbering_providers import NumberingResult, resolve_official_surat_number
 
-def generate_surat_number(kode_surat, fakultas=None, prodi=None):
+
+def generate_surat_number_with_meta(
+    kode_surat: Any,
+    fakultas: Any = None,
+    prodi: Any = None,
+    surat_request: Any = None,
+) -> NumberingResult:
+    """Menghasilkan nomor surat resmi beserta sumber penomoran dan referensi eksternal."""
+    return resolve_official_surat_number(
+        kode_surat=kode_surat,
+        fakultas=fakultas,
+        prodi=prodi,
+        surat_request=surat_request,
+    )
+
+
+def generate_surat_number(
+    kode_surat: Any,
+    fakultas: Any = None,
+    prodi: Any = None,
+    surat_request: Any = None,
+) -> str:
     """
-    Menghasilkan nomor surat resmi secara sekuensial dan aman dari race condition.
+    Menghasilkan string nomor surat resmi secara sekuensial dan aman dari race condition.
+    Menggunakan provider lokal atau API layanan akademik sesuai `settings.SURAT_NUMBER_PROVIDER`.
     """
-    now = timezone.now()
-    year = now.year
-    month = now.month
-
-    with transaction.atomic():
-        # Mengunci baris counter tabel agar aman dari request bersamaan (race condition)
-        counter, created = SuratNumberCounter.objects.select_for_update().get_or_create(
-            kode_surat=kode_surat,
-            fakultas=fakultas,
-            prodi=prodi,
-            tahun=year,
-            bulan=month,
-            defaults={'last_number': 0}
-        )
-
-        counter.last_number += 1
-        counter.save()
-
-        # Format nomor urut menjadi 3 digit (contoh: 001)
-        seq_str = str(counter.last_number).zfill(3)
-        
-        # Susun format akhir nomor surat kampus
-        fakultas_code = fakultas.id if fakultas else "UNIV"
-        nomor_resmi = f"{seq_str}/{kode_surat.kode_surat}/{fakultas_code}/{month}/{year}"
-        
-        return nomor_resmi
+    return resolve_official_surat_number(
+        kode_surat=kode_surat,
+        fakultas=fakultas,
+        prodi=prodi,
+        surat_request=surat_request,
+    ).nomor_surat_resmi

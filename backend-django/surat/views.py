@@ -863,7 +863,7 @@ class SuratTypeListAPIView(ListAPIView):
         ensure_campus_surat_types()
         from django.db.models import Q
         from .services.campus_catalog import CATALOG_CODES
-        # Hanya katalog kampus + surat custom; seed lama (mis. SK-KUL) tidak ditampilkan.
+        # Hanya katalog kampus aktif + surat custom.
         return SuratType.objects.filter(
             Q(kode_surat__in=CATALOG_CODES) | Q(kode_surat__startswith='CUSTOM')
         ).order_by('kategori', 'nama_surat')

@@ -33,6 +33,7 @@ class SuratType(models.Model):
     is_auto_approval = models.BooleanField(default=False)
     template_path = models.CharField(max_length=500, null=True, blank=True)
     required_payload_fields = models.JSONField(default=list, blank=True)
+    external_kode_surat = models.CharField(max_length=100, null=True, blank=True)
 
     class Meta:
         db_table = 'surat_types'
@@ -102,6 +103,8 @@ class SuratRequest(models.Model):
     )
     kode_surat = models.ForeignKey(SuratType, on_delete=models.CASCADE)
     nomor_surat_resmi = models.CharField(max_length=100, null=True, blank=True)
+    nomor_surat_source = models.CharField(max_length=30, default='LOCAL')
+    external_number_ref_id = models.CharField(max_length=150, null=True, blank=True)
     status = models.CharField(
         max_length=50,
         choices=SuratStatus.choices,
@@ -358,7 +361,14 @@ def _guarded_surat_request_save(self, *args, **kwargs):
     update_fields_set = set(update_fields) if update_fields is not None else None
     is_status_or_delivery_only = (
         update_fields_set is not None
-        and update_fields_set.issubset({"status", "chosen_destination", "target_destination_address", "nomor_surat_resmi"})
+        and update_fields_set.issubset({
+            "status",
+            "chosen_destination",
+            "target_destination_address",
+            "nomor_surat_resmi",
+            "nomor_surat_source",
+            "external_number_ref_id",
+        })
     )
     try:
         kode = str(getattr(getattr(self, "kode_surat", None), "kode_surat", "") or "").upper()

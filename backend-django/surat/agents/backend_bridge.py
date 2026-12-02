@@ -171,8 +171,8 @@ def persist_attachments_for_request(
 def build_safe_validator_adapter(original_validators: Dict[str, Any]) -> Dict[str, Any]:
     """
     Membungkus dictionary `SURAT_VALIDATORS` di `surat/services/validators.py` dengan
-    Intelligent Signature Adapter agar ketidaksesuaian jumlah parameter pada 5 jenis surat
-    (`SK-BEA`, `SP-SKC`, `SI-MAG`, `SI-SUR`, `SP-TRA`) dan perbedaan nama key `student_courses_data`
+    Intelligent Signature Adapter agar variasi jumlah parameter pada validator katalog aktif
+    (`SK-TB`, `SK-BB`, `SI-MAG`, `SI-PMK`, dsb.) dan perbedaan nama key `student_courses_data`
     (`student_id` vs `nim`, `course_id` vs `kode_matkul`) terselesaikan tanpa melempar `TypeError`.
     """
 
@@ -215,49 +215,11 @@ def build_safe_validator_adapter(original_validators: Dict[str, Any]) -> Dict[st
                 safe_payload = payload if isinstance(payload, dict) else {}
                 norm_courses = _normalize_courses_data(student_data, student_courses_data)
 
-                if target_kode == "SP-TRA" or param_names == [
-                    "student_data",
-                    "student_courses_data",
-                    "semester_aktif",
-                ]:
-                    semester_aktif = (
-                        student_data.get("semester_aktif", 1)
-                        if isinstance(student_data, dict)
-                        else 1
-                    )
-                    return target_fn(student_data, norm_courses, semester_aktif)
-
-                if target_kode == "SI-SUR" or param_names == [
-                    "student_data",
-                    "student_courses_data",
-                ]:
-                    # Periksa apakah fungsi di dalamnya memanggil verify_observation_course_enrolled
-                    # yang membutuhkan 3 argumen (student_nim, course_code, student_courses_data)
-                    try:
-                        return target_fn(student_data, norm_courses)
-                    except TypeError:
-                        from rest_framework import serializers
-                        from surat.services.helpers import verify_observation_course_enrolled
-
-                        course_code = (
-                            safe_payload.get("kode_matkul")
-                            or safe_payload.get("mata_kuliah")
-                            or (norm_courses[0].get("kode_matkul") if norm_courses else "")
-                        )
-                        if not course_code and not norm_courses:
-                            # Saat fase awal AI drafting dan payload belum diekstrak, lewati jika belum ada kode matkul
-                            return None
-                        is_enrolled, msg = verify_observation_course_enrolled(
-                            student_data.get("nim"),
-                            course_code,
-                            norm_courses,
-                        )
-                        if not is_enrolled:
-                            raise serializers.ValidationError(msg)
-                        return None
-
                 if arity == 1:
                     return target_fn(student_data)
+                if arity == 2:
+                    return target_fn(student_data, safe_payload)
+                return target_fn(student_data, safe_payload, norm_courses)
                 if arity == 2:
                     return target_fn(student_data, safe_payload)
                 return target_fn(student_data, safe_payload, norm_courses)

@@ -253,3 +253,15 @@ PUBLIC_VERIFY_BASE_URL = _load_live_env_var('PUBLIC_VERIFY_BASE_URL', 'https://a
 # KONFIGURASI ALUR PENERBITAN SURAT OTOMATIS (V2: TANPA GATE APPROVAL DOSEN)
 # ==============================================================================
 REQUIRE_MANUAL_APPROVAL = _load_live_env_var('REQUIRE_MANUAL_APPROVAL', 'False').lower() == 'true'
+
+# ==============================================================================
+# KONFIGURASI PENOMORAN SURAT RESMI (LOKAL vs API LAYANAN AKADEMIK)
+# ==============================================================================
+SURAT_NUMBER_PROVIDER = _load_live_env_var('SURAT_NUMBER_PROVIDER', 'local').lower()
+ACADEMIC_NUMBER_API_URL = _load_live_env_var('ACADEMIC_NUMBER_API_URL', '')
+ACADEMIC_NUMBER_API_METHOD = _load_live_env_var('ACADEMIC_NUMBER_API_METHOD', 'POST').upper()
+ACADEMIC_NUMBER_API_AUTH_MODE = _load_live_env_var('ACADEMIC_NUMBER_API_AUTH_MODE', 'bearer').lower()
+ACADEMIC_NUMBER_API_TOKEN = _load_live_env_var('ACADEMIC_NUMBER_API_TOKEN', '')
+ACADEMIC_NUMBER_API_KEY_HEADER = _load_live_env_var('ACADEMIC_NUMBER_API_KEY_HEADER', 'X-API-Key')
+ACADEMIC_NUMBER_API_TIMEOUT = float(_load_live_env_var('ACADEMIC_NUMBER_API_TIMEOUT', '10'))
+ACADEMIC_NUMBER_FALLBACK_TO_LOCAL = _load_live_env_var('ACADEMIC_NUMBER_FALLBACK_TO_LOCAL', 'True').lower() == 'true'

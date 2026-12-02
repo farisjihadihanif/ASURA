@@ -65,19 +65,19 @@ class SuratArchitecturalFixesTestCase(TestCase):
             tahun_masuk=2021,
         )
 
-        # 2. Setup SuratType
+        # 2. Setup SuratType (Katalog Aktif V2)
         self.surat_type_custom = SuratType.objects.create(
-            kode_surat="SR-MAG",
-            nama_surat="Surat Rekomendasi Magang",
-            kategori="Rekomendasi",
-            is_auto_approval=False,
+            kode_surat="SI-MAG",
+            nama_surat="Surat Permohonan Izin Magang",
+            kategori="Surat Izin",
+            is_auto_approval=True,
             template_path="surat/sr.mag.html",
         )
 
         self.surat_type_empty = SuratType.objects.create(
-            kode_surat="SK-KUL",
-            nama_surat="Surat Keterangan Aktif Kuliah",
-            kategori="Keterangan",
+            kode_surat="SK-MK",
+            nama_surat="Surat Keterangan Masih Kuliah",
+            kategori="Surat Keterangan",
             is_auto_approval=True,
             template_path="",
         )
@@ -86,15 +86,15 @@ class SuratArchitecturalFixesTestCase(TestCase):
         self.surat_req = SuratRequest.objects.create(
             student=self.student,
             kode_surat=self.surat_type_custom,
-            status=SuratStatus.PENDING_APPROVAL,
+            status=SuratStatus.SUBMITTED,
             chosen_destination="email",
             target_destination_address="bintang@student.ac.id",
             payload_data={
                 "instansi_tujuan": "PT Telkom Indonesia",
-                "posisi_dilamar": "Backend Engineer",
+                "posisi_magang": "Backend Engineer",
             },
             ai_original_draft="Draf awal permohonan magang mahasiswa.",
-            final_approved_content="Naskah surat rekomendasi magang yang disetujui dosen.",
+            final_approved_content="Naskah surat izin magang yang siap diterbitkan.",
         )
 
     def test_temuan4_serializer_exposes_chosen_destination_and_address(self):
@@ -114,7 +114,7 @@ class SuratArchitecturalFixesTestCase(TestCase):
     def test_temuan6_resolve_template_path_existing_template(self):
         """
         Validasi Temuan 6:
-        Template khusus yang ada di disk ('surat/sr.mag.html') dipertahankan.
+        Template khusus yang ada di disk ('surat/sr.mag.html') dipertahankan bila ada.
         """
         tools = SuratExecutionTools()
         resolved = tools.resolve_template_path(self.surat_req)
@@ -153,45 +153,46 @@ class SuratArchitecturalFixesTestCase(TestCase):
         self.assertEqual(resolved_missing, "kerangka-surat/base_surat.html")
 
     @patch("surat.services.workflow_service.close_old_connections")
-    @patch("surat.services.workflow_service._execute_distribution_worker")
     @patch.object(SuratExecutionTools, "execute_approval_pipeline")
     def test_temuan5_workflow_worker_delegates_to_execution_tools(
         self,
         mock_pipeline,
-        mock_distribution,
         mock_close_conns,
     ):
         """
-        Validasi Temuan 5 & 6:
+        Validasi Temuan 5 & 6 (V2 Direct Auto-Issuance):
         _execute_final_issuance_worker mendelegasikan eksekusi penerbitan
-        dokumen ke SuratExecutionTools.execute_approval_pipeline tanpa menduplikasi
-        logika WeasyPrint/Cloudinary dan TANPA menimpa kode_surat.template_path.
+        dokumen ke SuratExecutionTools.execute_approval_pipeline dengan final_status='APPROVED'
+        dan TANPA menimpa kode_surat.template_path.
         """
+        from surat.models import Notification
+
         mock_pipeline.return_value = ExecutionPipelineResult(
             surat_request_id=self.surat_req.id,
-            nomor_surat_resmi="001/UN.1/FT/2026",
+            nomor_surat_resmi="001/SI-MAG/FT/2026",
             file_pdf_url="https://res.cloudinary.com/demo/image/upload/v1/surat.pdf",
             qr_code_url="https://auto-surat-backend.onrender.com/surat/verify/token-123/",
             tte_token="token-123",
             hash_document="hash-sha256-abc",
-            final_status="SENT",
+            final_status="APPROVED",
             final_approved_content=self.surat_req.final_approved_content,
         )
 
         original_template_path = self.surat_req.kode_surat.template_path
 
-        _execute_final_issuance_worker(
-            surat_request_id=self.surat_req.id,
-            signer_lecturer_id=self.lecturer.id,
-            final_status="SENT",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            _execute_final_issuance_worker(
+                surat_request_id=self.surat_req.id,
+                signer_lecturer_id=self.lecturer.id,
+                final_status="APPROVED",
+            )
 
         # 1. Pastikan execute_approval_pipeline dipanggil sekali dengan parameter yang tepat
         mock_pipeline.assert_called_once()
         call_kwargs = mock_pipeline.call_args.kwargs
         self.assertEqual(call_kwargs["surat_request"].id, self.surat_req.id)
         self.assertEqual(call_kwargs["signer"].id, self.lecturer.id)
-        self.assertEqual(call_kwargs["final_status"], "SENT")
+        self.assertEqual(call_kwargs["final_status"], "APPROVED")
         self.assertEqual(
             call_kwargs["final_approved_content"],
             self.surat_req.final_approved_content,
@@ -201,8 +202,8 @@ class SuratArchitecturalFixesTestCase(TestCase):
         self.surat_req.kode_surat.refresh_from_db()
         self.assertEqual(self.surat_req.kode_surat.template_path, original_template_path)
 
-        # 3. Pastikan _execute_distribution_worker dipanggil
-        mock_distribution.assert_called_once_with(self.surat_req.id)
+        # 3. Pastikan notifikasi terbit dikirim ke pemohon
+        self.assertTrue(Notification.objects.filter(user=self.user_mhs, type="APPROVED", surat_request=self.surat_req).exists())
 
     @patch("surat.agents.execution_tools._resolve_pdf_fn")
     @patch("surat.agents.execution_tools._resolve_tte_fn")
@@ -267,10 +268,10 @@ class SuratArchitecturalFixesTestCase(TestCase):
 
     def test_pdf_context_has_base64_qr_and_approvals(self):
         """
-        Validasi pembentukan context data untuk template HTML:
-        - qr_code_url memuat data-uri base64 PNG yang valid
+        Validasi pembentukan context data V2 untuk template HTML:
+        - qr_code_url & qr_base64 memuat data-uri base64 PNG yang valid
         - qr_verification_code memuat tautan publik verifikasi
-        - approvals memuat daftar terstruktur
+        - metadata penandatangan resmi & requester_role tersedia
         - tanggal_terbit dan tanggal_surat tersedia
         """
         tools = SuratExecutionTools()
@@ -284,10 +285,12 @@ class SuratArchitecturalFixesTestCase(TestCase):
 
         self.assertIn("qr_code_url", context)
         self.assertTrue(context["qr_code_url"].startswith("data:image/png;base64,"))
+        self.assertEqual(context["qr_base64"], context["qr_code_url"])
         self.assertEqual(context["qr_verification_code"], "https://auto-surat.test/verify/token-abc/")
-        self.assertIn("approvals", context)
-        self.assertIsInstance(context["approvals"], list)
-        self.assertGreaterEqual(len(context["approvals"]), 1)
+        self.assertEqual(context["signer_nama"], self.user_lec.nama)
+        self.assertEqual(context["signer_nip"], self.user_lec.nip_nim)
+        self.assertIn("Dekan", context["signer_jabatan"])
+        self.assertEqual(context["requester_role"], "STUDENT")
         self.assertIn("tanggal_terbit", context)
         self.assertIn("tanggal_surat", context)
         self.assertEqual(context["nomor_surat"], "B/101/FT/2026")
@@ -312,17 +315,17 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
         )
         self.user.is_authenticated = True
         self.surat_type = SuratType.objects.create(
-            kode_surat="SR-MAG",
-            nama_surat="Surat Rekomendasi Magang",
+            kode_surat="SI-MAG",
+            nama_surat="Surat Permohonan Izin Magang",
             required_payload_fields=[
-                {"field": "instansi_tujuan", "label": "Instansi Tujuan"},
-                {"field": "posisi_dilamar", "label": "Posisi Dilamar"},
+                {"field": "instansi_tujuan", "label": "Instansi / Perusahaan Tujuan"},
+                {"field": "posisi_magang", "label": "Posisi Magang"},
             ],
         )
         self.thread = ChatThread.objects.create(
             user=self.user,
             title="Sesi Permohonan Surat Magang",
-            document_type="SR-MAG",
+            document_type="SI-MAG",
             status=ChatThread.ThreadStatus.ACTIVE,
         )
 
@@ -348,10 +351,10 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
         AutoSuratSessionManager.save_session(
             thread_id=str(self.thread.id),
             state="COLLECTING_SLOTS",
-            intent="SR-MAG",
+            intent="SI-MAG",
             slots={
                 "instansi_tujuan": "PT Pertamina",
-                "posisi_dilamar": "Full-Stack Developer",
+                "posisi_magang": "Full-Stack Developer",
                 "chosen_destination": "email",
                 "target_destination_address": "julian@pertamina.test",
             },
@@ -373,8 +376,8 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
         self.assertEqual(response.data.get("status"), "ready_to_draft")
         self.assertEqual(response.data.get("state"), "READY_TO_DRAFT")
         self.assertTrue(response.data.get("is_ready_to_draft"))
-        self.assertEqual(response.data.get("intent"), "SR-MAG")
-        self.assertEqual(response.data.get("kode_surat"), "SR-MAG")
+        self.assertEqual(response.data.get("intent"), "SI-MAG")
+        self.assertEqual(response.data.get("kode_surat"), "SI-MAG")
         self.assertEqual(response.data.get("collected_slots", {}).get("instansi_tujuan"), "PT Pertamina")
 
     def test_chat_session_api_view_get_endpoint(self):
@@ -393,9 +396,9 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
         AutoSuratSessionManager.save_session(
             thread_id=str(self.thread.id),
             state="COLLECTING_SLOTS",
-            intent="SR-MAG",
+            intent="SI-MAG",
             slots={"instansi_tujuan": "PT Pertamina"},
-            missing_slots=["posisi_dilamar"],
+            missing_slots=["posisi_magang"],
         )
 
         view = ChatSessionMessageAPIView.as_view()
@@ -405,7 +408,7 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
         response = view(request, thread_id=str(self.thread.id))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data.get("thread_id"), str(self.thread.id))
-        self.assertEqual(response.data.get("intent"), "SR-MAG")
+        self.assertEqual(response.data.get("intent"), "SI-MAG")
         self.assertFalse(response.data.get("is_ready_to_draft"))
         messages = response.data.get("messages", [])
         self.assertEqual(len(messages), 2)
@@ -415,28 +418,23 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
 
 class IntentDetectionPipelineTestCase(TestCase):
     """
-    Test suite untuk memvalidasi akurasi deteksi niat (Intent Detection):
-    1. Memastikan input survey/observasi terklasifikasi sebagai SI-SUR (bukan SI-MAG)
-    2. Memastikan surat izin magang terklasifikasi sebagai SI-MAG
-    3. Memastikan surat rekomendasi magang terklasifikasi sebagai SR-MAG
-    4. Memastikan surat keterangan aktif kuliah terklasifikasi sebagai SK-KUL
-    5. Memastikan surat pengantar skck terklasifikasi sebagai SP-SKC
+    Test suite untuk memvalidasi akurasi deteksi niat (Intent Detection) pada katalog aktif:
+    1. Input survey/observasi -> SI-SP
+    2. Surat izin magang -> SI-MAG
+    3. Rekomendasi beasiswa -> SR-BEA
+    4. Surat keterangan aktif kuliah -> SK-MK
+    5. Surat keterangan berkelakuan baik -> SK-BB
     """
 
     def setUp(self):
-        SuratType.objects.get_or_create(kode_surat="SI-SUR", defaults={"nama_surat": "surat izin survey dan observasi"})
-        SuratType.objects.get_or_create(kode_surat="SI-MAG", defaults={"nama_surat": "surat izin magang"})
-        SuratType.objects.get_or_create(kode_surat="SR-MAG", defaults={"nama_surat": "surat rekomendasi magang"})
-        SuratType.objects.get_or_create(kode_surat="SK-KUL", defaults={"nama_surat": "surat keterangan aktif kuliah"})
-        SuratType.objects.get_or_create(kode_surat="SP-SKC", defaults={"nama_surat": "surat pengantar skck"})
-        SuratType.objects.get_or_create(kode_surat="SP-TRA", defaults={"nama_surat": "surat pengantar transkip nilai"})
-        SuratType.objects.get_or_create(kode_surat="SP-TAS", defaults={"nama_surat": "surat pengantar riset tugas akhir"})
+        from surat.services.campus_catalog import ensure_campus_surat_types
+        ensure_campus_surat_types()
 
-    def test_detect_survey_observasi_resolves_to_si_sur(self):
-        """Memastikan 'buatkan saya izin survey dan observasi' terdeteksi sebagai SI-SUR."""
+    def test_detect_survey_observasi_resolves_to_si_sp(self):
+        """Memastikan 'buatkan saya izin survey dan observasi' terdeteksi sebagai SI-SP."""
         from surat.services.detect_intent import detect_intent_dynamically
         result = detect_intent_dynamically("buatkan saya izin survey dan observasi")
-        self.assertEqual(result, "SI-SUR")
+        self.assertEqual(result, "SI-SP")
 
     def test_detect_izin_magang_resolves_to_si_mag(self):
         """Memastikan 'saya mau buat surat izin magang' terdeteksi sebagai SI-MAG."""
@@ -444,32 +442,32 @@ class IntentDetectionPipelineTestCase(TestCase):
         result = detect_intent_dynamically("saya mau buat surat izin magang")
         self.assertEqual(result, "SI-MAG")
 
-    def test_detect_rekomendasi_magang_resolves_to_sr_mag(self):
-        """Memastikan 'rekomendasi magang' terdeteksi sebagai SR-MAG."""
+    def test_detect_rekomendasi_beasiswa_resolves_to_sr_bea(self):
+        """Memastikan 'rekomendasi beasiswa pertamina' terdeteksi sebagai SR-BEA."""
         from surat.services.detect_intent import detect_intent_dynamically
-        result = detect_intent_dynamically("rekomendasi magang pertamina")
-        self.assertEqual(result, "SR-MAG")
+        result = detect_intent_dynamically("rekomendasi beasiswa pertamina")
+        self.assertEqual(result, "SR-BEA")
 
-    def test_detect_aktif_kuliah_resolves_to_sk_kul(self):
-        """Memastikan 'surat keterangan aktif kuliah' terdeteksi sebagai SK-KUL."""
+    def test_detect_aktif_kuliah_resolves_to_sk_mk(self):
+        """Memastikan 'surat keterangan aktif kuliah' terdeteksi sebagai SK-MK."""
         from surat.services.detect_intent import detect_intent_dynamically
         result = detect_intent_dynamically("surat keterangan aktif kuliah untuk beasiswa")
-        self.assertEqual(result, "SK-KUL")
+        self.assertEqual(result, "SK-MK")
 
-    def test_detect_skck_resolves_to_sp_skc(self):
-        """Memastikan 'pengantar skck' terdeteksi sebagai SP-SKC."""
+    def test_detect_berkelakuan_baik_resolves_to_sk_bb(self):
+        """Memastikan 'surat keterangan berkelakuan baik' terdeteksi sebagai SK-BB."""
         from surat.services.detect_intent import detect_intent_dynamically
-        result = detect_intent_dynamically("pengantar skck kepolisian")
-        self.assertEqual(result, "SP-SKC")
+        result = detect_intent_dynamically("surat keterangan berkelakuan baik untuk persyaratan kerja")
+        self.assertEqual(result, "SK-BB")
 
 
 class ConversationFlowStructuredStatesTestCase(TestCase):
     """
-    Test suite untuk memvalidasi alur percakapan terstruktur 4-State:
-    State 1: Inisiasi Percakapan (Greeting resmi tanpa emoji)
-    State 2: Penanganan Parameter Tidak Lengkap (Hanya meminta atribut kurang, DILARANG menampilkan parameter yang sudah ada)
-    State 3: Konfirmasi data lengkap & Flag action_required == 'delivery_method'
-    State 4: Eksekusi pilihan metode pengiriman oleh pengguna
+    Test suite untuk memvalidasi alur percakapan terstruktur V2:
+    State 1: Inisiasi Percakapan / daftar jenis surat
+    State 2: Penanganan Parameter Tidak Lengkap (Hanya meminta atribut kurang)
+    State 3: Rangkuman lengkap langsung siap terbit (READY_TO_DRAFT, tanpa gate approval/delivery pre-submit)
+    State 4: Pesan lanjutan setelah READY_TO_DRAFT mempertahankan status siap terbit
     """
 
     def setUp(self):
@@ -483,30 +481,25 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
         )
         self.user.is_authenticated = True
 
-        self.surat_type = SuratType.objects.create(
-            kode_surat="SI-SUR",
-            nama_surat="surat izin survey dan observasi",
-            required_payload_fields=[
-                {"field": "instansi_tujuan", "label": "Instansi Tujuan"},
-                {"field": "lokasi_kegiatan", "label": "Lokasi Kegiatan"},
-                {"field": "tanggal_mulai", "label": "Tanggal Mulai"},
-            ],
-        )
+        from surat.services.campus_catalog import ensure_campus_surat_types
+
+        ensure_campus_surat_types()
+        self.surat_type = SuratType.objects.get(kode_surat="SI-TL")
 
         self.thread = ChatThread.objects.create(
             user=self.user,
-            title="Sesi Permohonan Surat Izin Survey",
-            document_type="SI-SUR",
+            title="Sesi Permohonan Surat Tugas Lapangan",
+            document_type="SI-TL",
             status=ChatThread.ThreadStatus.ACTIVE,
         )
 
     def test_state_1_greeting_when_no_intent(self):
-        """Memastikan pesan pembuka baku digunakan saat obrolan tidak memuat intensi surat."""
+        """Memastikan pesan pembuka V2 merespons sapaan atau menampakkan daftar layanan aktif."""
         from surat.services.chat_workflow import handle_incoming_chat_with_redis
         session_data = {"slots": {}}
         reply = handle_incoming_chat_with_redis(str(self.thread.id), "halo selamat pagi", session_data)
-        self.assertIn("Halo, saya adalah Asisten AI yang akan membantu Anda menyusun dokumen dan surat resmi.", reply)
-        self.assertIn("Silakan deskripsikan jenis surat yang ingin Anda buat beserta detail keperluannya.", reply)
+        self.assertTrue(len(reply.strip()) > 20)
+        self.assertIsNone(session_data.get("intent"))
 
     def test_state_2_missing_entities_format_prohibits_existing_entities(self):
         """
@@ -515,24 +508,24 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
         """
         from surat.services.chat_workflow import handle_incoming_chat_with_redis
         session_data = {
-            "intent": "SI-SUR",
+            "intent": "SI-TL",
             "slots": {},
         }
 
         reply = handle_incoming_chat_with_redis(
             str(self.thread.id),
-            "Instansi tujuan adalah Laboratorium Geologi",
+            "di PT Telkom Indonesia",
             session_data,
         )
-        
+
         # Harus memuat format baku State 2
-        self.assertIn("Untuk melanjutkan pembuatan surat surat izin survey dan observasi, Anda harus melampirkan informasi berikut:", reply)
-        self.assertIn("Lokasi Kegiatan", reply)
-        self.assertIn("Tanggal Mulai", reply)
-        
+        self.assertIn("Untuk melanjutkan pembuatan surat Surat Permohonan Izin Tugas Lapangan, Anda harus melampirkan informasi berikut:", reply)
+        self.assertIn("Topik / Mata Kuliah Tugas Lapangan", reply)
+        self.assertIn("Tanggal Pelaksanaan", reply)
+
         # DILARANG menampilkan parameter yang sudah ada
-        self.assertNotIn("Laboratorium Geologi", reply)
-        self.assertNotIn("Instansi Tujuan", reply)
+        self.assertNotIn("PT Telkom Indonesia", reply)
+        self.assertNotIn("Instansi / Lokasi Tujuan", reply)
 
     def test_date_without_year_uses_current_year(self):
         """
@@ -544,10 +537,10 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
             get_current_year,
         )
         session_data = {
-            "intent": "SI-SUR",
+            "intent": "SI-TL",
             "slots": {
                 "instansi_tujuan": "Laboratorium Geologi",
-                "lokasi_kegiatan": "Bandung",
+                "keperluan_surat": "Observasi Struktur Batuan",
             },
         }
 
@@ -564,11 +557,11 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
     def test_invalid_slot_type_date_for_instansi_returns_correction_message(self):
         """
         Kasus 2: Memastikan ketika user menginput tanggal saat diminta parameter non-tanggal
-        (seperti Instansi Tujuan), slot ditolak dan sistem mengembalikan pesan koreksi input salah.
+        (seperti Instansi / Lokasi Tujuan), slot ditolak dan sistem mengembalikan pesan koreksi input salah.
         """
         from surat.services.chat_workflow import handle_incoming_chat_with_redis
         session_data = {
-            "intent": "SI-SUR",
+            "intent": "SI-TL",
             "slots": {
                 "tanggal_mulai": "2026-11-10",
             },
@@ -580,29 +573,27 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
             session_data,
         )
         self.assertNotIn("instansi_tujuan", session_data["slots"])
-        self.assertNotIn("lokasi_kegiatan", session_data["slots"])
+        self.assertNotIn("keperluan_surat", session_data["slots"])
         # Pastikan tanggal_mulai yang sudah terisi sebelumnya tidak tertimpa
         self.assertEqual(session_data["slots"].get("tanggal_mulai"), "2026-11-10")
         self.assertIn("Input yang Anda masukkan tidak sesuai atau belum tepat.", reply)
-        self.assertIn("Instansi Tujuan", reply)
-        self.assertIn("Lokasi Kegiatan", reply)
+        self.assertIn("Instansi / Lokasi Tujuan", reply)
+        self.assertIn("Topik / Mata Kuliah Tugas Lapangan", reply)
 
-    def test_state_3_complete_summary_and_action_required_flag(self):
+    def test_state_3_complete_summary_and_ready_to_draft_v2(self):
         """
-        Memastikan State 3 merangkum seluruh atribut dan mengembalikan
-        flag action_required: 'delivery_method' pada API view.
+        Memastikan State 3 V2 merangkum seluruh atribut dan langsung mengembalikan
+        state='READY_TO_DRAFT', is_ready_to_draft=True, action_required=None (tanpa prompt delivery pra-submit).
         """
-        # Set seluruh 3 slot terisi, namun chosen_destination belum terisi
         AutoSuratSessionManager.save_session(
             thread_id=str(self.thread.id),
             state="COLLECTING_SLOTS",
-            intent="SI-SUR",
+            intent="SI-TL",
             slots={
                 "instansi_tujuan": "PT Pertamina",
-                "lokasi_kegiatan": "Jakarta Pusat",
-                "tanggal_mulai": "2026-12-01",
+                "keperluan_surat": "Kuliah Lapangan Geologi",
             },
-            missing_slots=[],
+            missing_slots=["tanggal_mulai"],
         )
 
         view = ChatSessionMessageAPIView.as_view()
@@ -615,27 +606,32 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
 
         response = view(request, thread_id=str(self.thread.id))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data.get("action_required"), "delivery_method")
-        self.assertFalse(response.data.get("is_ready_to_draft"))
-        
-        reply = response.data.get("reply", "")
-        self.assertIn("Seluruh data yang dibutuhkan telah lengkap. Berikut adalah rincian informasi surat Anda:", reply)
-        self.assertIn("Instansi Tujuan: PT Pertamina", reply)
-        self.assertIn("Lokasi Kegiatan: Jakarta Pusat", reply)
-        self.assertIn("Tanggal Mulai: 2026-12-01", reply)
-        self.assertIn("Surat Anda akan dikirim melalui apa?", reply)
+        self.assertEqual(response.data.get("status"), "ready_to_draft")
+        self.assertEqual(response.data.get("state"), "READY_TO_DRAFT")
+        self.assertIsNone(response.data.get("action_required"))
+        self.assertTrue(response.data.get("is_ready_to_draft"))
 
-    def test_state_4_execution_of_delivery_choice(self):
+        reply = response.data.get("reply", "")
+        self.assertIn("Instansi / Lokasi Tujuan", reply)
+        self.assertIn("Topik / Mata Kuliah Tugas Lapangan", reply)
+        self.assertIn("Tanggal Pelaksanaan", reply)
+        self.assertIn("PT Pertamina", reply)
+        self.assertIn("Kuliah Lapangan Geologi", reply)
+        self.assertIn("2026-12-01", reply)
+        self.assertIn("Buat & Terbitkan Surat", reply)
+
+    def test_state_4_completed_session_remains_ready_to_draft(self):
         """
-        Memastikan ketika user memilih Email, sistem mencatat pilihan kanal pengiriman.
+        Memastikan ketika seluruh slot wajib sudah terisi, sesi tetap READY_TO_DRAFT
+        dan mengarahkan pengguna menekan tombol 'Buat & Terbitkan Surat'.
         """
         AutoSuratSessionManager.save_session(
             thread_id=str(self.thread.id),
-            state="COLLECTING_SLOTS",
-            intent="SI-SUR",
+            state="READY_TO_DRAFT",
+            intent="SI-TL",
             slots={
                 "instansi_tujuan": "PT Pertamina",
-                "lokasi_kegiatan": "Jakarta Pusat",
+                "keperluan_surat": "Kuliah Lapangan Geologi",
                 "tanggal_mulai": "2026-12-01",
             },
             missing_slots=[],
@@ -644,19 +640,17 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
         view = ChatSessionMessageAPIView.as_view()
         request = self.factory.post(
             f"/api/surat/chat/{self.thread.id}/",
-            {"message": "Email: julian@pertamina.test"},
+            {"message": "Tolong cek kelengkapan datanya"},
             format="json",
         )
         force_authenticate(request, user=self.user)
 
         response = view(request, thread_id=str(self.thread.id))
         self.assertEqual(response.status_code, 200)
-        
-        collected = response.data.get("collected_slots", {})
-        self.assertEqual(collected.get("chosen_destination"), "email")
-        self.assertEqual(collected.get("target_destination_address"), "julian@pertamina.test")
         self.assertTrue(response.data.get("is_ready_to_draft"))
+        self.assertEqual(response.data.get("state"), "READY_TO_DRAFT")
         self.assertIsNone(response.data.get("action_required"))
+        self.assertIn("Buat & Terbitkan Surat", response.data.get("reply", ""))
 
 
 class DefectFixesVerificationTestCase(TestCase):
@@ -1654,4 +1648,224 @@ class V2AiDraftCalibrationAndLecturerLetterTestCase(TestCase):
         self.assertNotIn(custom_id, [row["id"] for row in res_dekan_list.data])
         self.assertEqual(self.client.get(f"/api/surat/requests/{custom_id}/").status_code, 404)
         self.assertEqual(self.client.get(f"/api/surat/requests/{custom_id}/preview-pdf/").status_code, 403)
+
+
+class NumberingProviderTestCase(TestCase):
+    """Memverifikasi provider penomoran surat siap API layanan akademik & fallback lokal."""
+
+    def setUp(self):
+        self.user_mhs = User.objects.create(
+            id="u-num-mhs",
+            nama="Faris Penomoran",
+            nip_nim="23106050099",
+            role="STUDENT",
+            password="pass",
+        )
+        self.user_lec = User.objects.create(
+            id="u-num-lec",
+            nama="Dr. Kaprodi Penomoran",
+            nip_nim="198101012005011009",
+            role="LECTURER",
+            password="pass",
+        )
+        self.fakultas = Faculty.objects.create(id="FST-NUM", nama_fakultas="Fakultas Sains dan Teknologi")
+        self.prodi = Department.objects.create(id="IF-NUM", fakultas=self.fakultas, nama_prodi="Informatika")
+        self.lec = Lecturer.objects.create(
+            id="l-num-01",
+            user=self.user_lec,
+            fakultas=self.fakultas,
+            prodi=self.prodi,
+            jabatan_struktural=["Ketua Program Studi Informatika"],
+        )
+        self.prodi.kaprodi = self.lec
+        self.prodi.save()
+        self.student = Student.objects.create(
+            nim="23106050099",
+            user=self.user_mhs,
+            fakultas=self.fakultas,
+            prodi=self.prodi,
+            semester_aktif=6,
+            tahun_akademik="2026/2027",
+            tahun_masuk=2023,
+        )
+        from surat.services.campus_catalog import ensure_campus_surat_types
+        ensure_campus_surat_types()
+        self.surat_type = SuratType.objects.get(kode_surat="SI-MAG")
+        self.surat_type.external_kode_surat = "AKD-MAG-01"
+        self.surat_type.save(update_fields=["external_kode_surat"])
+
+        self.surat_req = SuratRequest.objects.create(
+            student=self.student,
+            kode_surat=self.surat_type,
+            status=SuratStatus.SUBMITTED,
+            payload_data={"instansi_tujuan": "PT Telkom Indonesia"},
+            ai_original_draft="Dengan hormat, kami mengajukan izin magang.",
+        )
+
+    def test_local_provider_mode_sets_local_source_and_format(self):
+        from django.test import override_settings
+
+        with override_settings(SURAT_NUMBER_PROVIDER="local"):
+            tools = SuratExecutionTools()
+            with patch("surat.agents.execution_tools.tte_service.create_tte_signature", return_value={
+                "token": "tok-num-local",
+                "hash_document": "hash-num-local",
+                "qr_code_url": "http://localhost:8000/api/surat/verify/tok-num-local/",
+            }), patch("surat.agents.execution_tools.pdf_service.render_and_upload_pdf", return_value="/tmp/num_local.pdf"):
+                res = tools.execute_approval_pipeline(
+                    surat_request=self.surat_req,
+                    signer=self.lec,
+                    final_status=SuratStatus.APPROVED,
+                )
+
+        self.surat_req.refresh_from_db()
+        self.assertIn("/SI-MAG/FST-NUM/", res.nomor_surat_resmi)
+        self.assertEqual(self.surat_req.nomor_surat_source, "LOCAL")
+        self.assertIsNone(self.surat_req.external_number_ref_id)
+
+    def test_academic_api_provider_success_maps_headers_payload_and_ref_id(self):
+        from django.test import override_settings
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "status": "ok",
+            "data": {
+                "nomor_surat": "B-402/AKD-MAG-01/FST/2026",
+                "reference_id": "EXT-REF-402",
+            },
+        }
+
+        with override_settings(
+            SURAT_NUMBER_PROVIDER="academic_api",
+            ACADEMIC_NUMBER_API_URL="https://simak.kampus.test/api/nomor-surat",
+            ACADEMIC_NUMBER_API_AUTH_MODE="api_key",
+            ACADEMIC_NUMBER_API_KEY_HEADER="X-Kampus-Key",
+            ACADEMIC_NUMBER_API_TOKEN="secret-kampus-token",
+            ACADEMIC_NUMBER_FALLBACK_TO_LOCAL=True,
+        ), patch("surat.services.numbering_providers.requests.request", return_value=mock_resp) as mock_http:
+            tools = SuratExecutionTools()
+            with patch("surat.agents.execution_tools.tte_service.create_tte_signature", return_value={
+                "token": "tok-num-api",
+                "hash_document": "hash-num-api",
+                "qr_code_url": "http://localhost:8000/api/surat/verify/tok-num-api/",
+            }), patch("surat.agents.execution_tools.pdf_service.render_and_upload_pdf", return_value="/tmp/num_api.pdf"):
+                res = tools.execute_approval_pipeline(
+                    surat_request=self.surat_req,
+                    signer=self.lec,
+                    final_status=SuratStatus.APPROVED,
+                )
+
+        mock_http.assert_called_once()
+        call_kw = mock_http.call_args.kwargs
+        self.assertEqual(call_kw["headers"]["X-Kampus-Key"], "secret-kampus-token")
+        self.assertEqual(call_kw["headers"]["X-Idempotency-Key"], f"asura-surat-{self.surat_req.id}")
+        self.assertEqual(call_kw["json"]["kode_surat"], "AKD-MAG-01")
+        self.assertEqual(call_kw["json"]["kode_surat_internal"], "SI-MAG")
+
+        self.surat_req.refresh_from_db()
+        self.assertEqual(res.nomor_surat_resmi, "B-402/AKD-MAG-01/FST/2026")
+        self.assertEqual(self.surat_req.nomor_surat_source, "ACADEMIC_API")
+        self.assertEqual(self.surat_req.external_number_ref_id, "EXT-REF-402")
+
+    def test_academic_api_down_falls_back_to_local_and_logs_audit(self):
+        import requests as req_lib
+        from django.test import override_settings
+
+        with override_settings(
+            SURAT_NUMBER_PROVIDER="academic_api",
+            ACADEMIC_NUMBER_API_URL="https://simak.kampus.test/api/nomor-surat",
+            ACADEMIC_NUMBER_FALLBACK_TO_LOCAL=True,
+        ), patch("surat.services.numbering_providers.requests.request", side_effect=req_lib.Timeout("Gateway timeout")):
+            tools = SuratExecutionTools()
+            with patch("surat.agents.execution_tools.tte_service.create_tte_signature", return_value={
+                "token": "tok-num-fb",
+                "hash_document": "hash-num-fb",
+                "qr_code_url": "http://localhost:8000/api/surat/verify/tok-num-fb/",
+            }), patch("surat.agents.execution_tools.pdf_service.render_and_upload_pdf", return_value="/tmp/num_fb.pdf"):
+                res = tools.execute_approval_pipeline(
+                    surat_request=self.surat_req,
+                    signer=self.lec,
+                    final_status=SuratStatus.APPROVED,
+                )
+
+        self.surat_req.refresh_from_db()
+        self.assertIn("/SI-MAG/FST-NUM/", res.nomor_surat_resmi)
+        self.assertEqual(self.surat_req.nomor_surat_source, "LOCAL_FALLBACK")
+        self.assertIsNone(self.surat_req.external_number_ref_id)
+        self.assertTrue(SuratAuditLog.objects.filter(surat_request=self.surat_req, action_id="NUM_FB").exists())
+
+    def test_academic_api_down_without_fallback_raises_error(self):
+        from django.test import override_settings
+        from surat.agents.execution_tools import SuratNumberGenerationError
+
+        mock_err_resp = MagicMock()
+        mock_err_resp.status_code = 503
+        mock_err_resp.text = "Service Unavailable"
+
+        with override_settings(
+            SURAT_NUMBER_PROVIDER="academic_api",
+            ACADEMIC_NUMBER_API_URL="https://simak.kampus.test/api/nomor-surat",
+            ACADEMIC_NUMBER_FALLBACK_TO_LOCAL=False,
+        ), patch("surat.services.numbering_providers.requests.request", return_value=mock_err_resp):
+            tools = SuratExecutionTools()
+            with self.assertRaises(SuratNumberGenerationError):
+                tools.generate_official_number(self.surat_req)
+
+
+class CatalogValidatorAlignmentTestCase(TestCase):
+    """Memverifikasi penghapusan katalog lama & sinkronisasi 16 kode katalog ke JSON + validators."""
+
+    def test_required_field_json_matches_16_catalog_codes_and_excludes_legacy(self):
+        import json
+        from django.conf import settings
+        from surat.services.campus_catalog import CAMPUS_SURAT_CATALOG, CATALOG_CODES
+
+        json_path = settings.REQUIRED_FIELD_SURAT_PATH
+        with open(json_path, "r", encoding="utf-8") as f:
+            contracts = json.load(f)
+
+        legacy_codes = {"SK-KUL", "SK-BEA", "SP-TRA", "SP-SKC", "SP-TAS", "SP-MAG", "SR-MAG", "SI-SUR"}
+        self.assertFalse(legacy_codes.intersection(contracts.keys()))
+        self.assertEqual(set(contracts.keys()), set(CATALOG_CODES) | {"DEFAULT"})
+
+        catalog_by_code = {item["kode_surat"]: item for item in CAMPUS_SURAT_CATALOG}
+        for kode, cat_item in catalog_by_code.items():
+            json_fields = [row["field"] for row in contracts[kode]]
+            cat_fields = [row["field"] for row in cat_item["required_payload_fields"]]
+            self.assertEqual(json_fields, cat_fields, f"Mismatch fields for {kode}")
+
+    def test_validators_cover_all_15_official_codes_with_sk_ll_and_custom_rules(self):
+        from types import SimpleNamespace
+        from rest_framework import serializers
+        from surat.services.campus_catalog import CATALOG_CODES
+        from surat.services.eligibility import check_eligibility
+        from surat.services.validators import SURAT_VALIDATORS, run_validators
+
+        official_codes = {c for c in CATALOG_CODES if not c.startswith("CUSTOM")}
+        self.assertEqual(set(SURAT_VALIDATORS.keys()), official_codes)
+
+        student_lulus = {
+            "nim": "21000999",
+            "status_akademik": "LULUS",
+            "status_pembayaran_ukt": "LUNAS",
+            "semester_aktif": 8,
+            "total_sks_lulus": 144,
+            "ipk_kumulatif": 3.60,
+            "catatan_pelanggaran_etik": False,
+            "status_disiplin_kampus": True,
+            "status_beasiswa_aktif": False,
+        }
+        run_validators("SK-LL", student_lulus, {})
+        self.assertIsNone(check_eligibility(SimpleNamespace(**student_lulus), "SK-LL"))
+
+        student_aktif = dict(student_lulus, status_akademik="AKTIF")
+        with self.assertRaises(serializers.ValidationError):
+            run_validators("SK-LL", student_aktif, {})
+        self.assertIsNotNone(check_eligibility(SimpleNamespace(**student_aktif), "SK-LL"))
+
+        # Surat pribadi CUSTOM tidak terblokir oleh status cuti/belum lunas UKT
+        student_cuti_unpaid = dict(student_aktif, status_akademik="CUTI", status_pembayaran_ukt="BELUM_LUNAS")
+        run_validators("CUSTOM-UMUM", student_cuti_unpaid, {})
+
 

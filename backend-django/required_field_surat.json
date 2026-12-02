@@ -1,74 +1,124 @@
 {
-  "SR-BEA": [
+  "SK-MK": [
     {
       "type": "string",
-      "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Nama instansi atau penyelenggara beasiswa yang menerima surat"
-    },
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
+      "field": "keperluan_surat",
       "label": "Keperluan Surat",
-      "description": "Tujuan spesifik penggunaan rekomendasi beasiswa"
-    },
-    {
-      "type": "string",
-      "field": "alasan_pengajuan",
-      "label": "Alasan Pengajuan",
-      "description": "Alasan atau motivasi pengajuan beasiswa"
+      "description": "Tujuan penggunaan Surat Keterangan Masih Kuliah (misal pengajuan beasiswa, tunjangan orang tua, BPJS)"
     }
   ],
-  "SR-MAG": [
+  "SK-UKT": [
+    {
+      "type": "string",
+      "field": "keperluan_surat",
+      "label": "Keperluan Surat",
+      "description": "Tujuan penggunaan Surat Keterangan Pembayaran UKT"
+    }
+  ],
+  "SK-BB": [
+    {
+      "type": "string",
+      "field": "keperluan_surat",
+      "label": "Keperluan Surat",
+      "description": "Tujuan penggunaan Surat Keterangan Berkelakuan Baik"
+    }
+  ],
+  "SK-HT": [
+    {
+      "type": "string",
+      "field": "keperluan_surat",
+      "label": "Keperluan Surat",
+      "description": "Tujuan penggunaan Surat Keterangan Habis Teori"
+    }
+  ],
+  "SK-TB": [
+    {
+      "type": "string",
+      "field": "nama_beasiswa",
+      "label": "Nama Beasiswa yang Dilamar",
+      "description": "Nama program atau penyelenggara beasiswa yang mensyaratkan surat keterangan tidak sedang menerima beasiswa"
+    }
+  ],
+  "SK-PS": [
     {
       "type": "string",
       "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Nama instansi atau perusahaan penerima magang"
+      "label": "Perguruan Tinggi / Prodi Tujuan",
+      "description": "Nama perguruan tinggi dan/atau program studi tujuan pindah studi"
     },
     {
       "type": "string",
-      "field": "tujuan_keperluan",
+      "field": "alasan_pindah",
+      "label": "Alasan Pindah Studi",
+      "description": "Alasan akademis atau pribadi pengajuan pindah studi"
+    }
+  ],
+  "SK-LL": [
+    {
+      "type": "date",
+      "field": "tanggal_yudisium",
+      "label": "Tanggal Yudisium / Sidang",
+      "description": "Tanggal yudisium atau kelulusan dalam format YYYY-MM-DD"
+    },
+    {
+      "type": "string",
+      "field": "keperluan_surat",
       "label": "Keperluan Surat",
-      "description": "Tujuan penggunaan surat rekomendasi magang"
+      "description": "Tujuan penggunaan Surat Keterangan Lulus"
+    }
+  ],
+  "SI-TL": [
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Instansi / Lokasi Tujuan",
+      "description": "Nama instansi, lembaga, atau lokasi pelaksanaan tugas lapangan"
     },
     {
       "type": "string",
-      "field": "posisi_dilamar",
-      "label": "Posisi yang Dilamar",
-      "description": "Posisi atau divisi magang yang dituju"
+      "field": "keperluan_surat",
+      "label": "Topik / Mata Kuliah Tugas Lapangan",
+      "description": "Nama mata kuliah atau topik kegiatan tugas lapangan"
+    },
+    {
+      "type": "date",
+      "field": "tanggal_mulai",
+      "label": "Tanggal Pelaksanaan",
+      "description": "Tanggal pelaksanaan tugas lapangan dalam format YYYY-MM-DD"
+    }
+  ],
+  "SI-PKL": [
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Instansi / Lokasi Tujuan",
+      "description": "Nama instansi, sekolah, atau perusahaan tujuan PPL/PLP/PKL/KP/PPS"
     },
     {
       "type": "date",
       "field": "tanggal_mulai",
       "label": "Tanggal Mulai",
-      "description": "Tanggal mulai kegiatan magang dalam format YYYY-MM-DD"
+      "description": "Tanggal mulai kegiatan dalam format YYYY-MM-DD"
     },
     {
       "type": "date",
       "field": "tanggal_selesai",
       "label": "Tanggal Selesai",
-      "description": "Tanggal selesai kegiatan magang dalam format YYYY-MM-DD"
+      "description": "Tanggal selesai kegiatan dalam format YYYY-MM-DD"
     }
   ],
-  "SP-MAG": [
+  "SI-MAG": [
     {
       "type": "string",
       "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Nama instansi atau perusahaan yang dituju untuk pengantar magang"
+      "label": "Instansi / Perusahaan Tujuan",
+      "description": "Nama instansi atau perusahaan tempat pelaksanaan magang"
     },
     {
       "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan permohonan pengantar magang atau praktik kerja"
-    },
-    {
-      "type": "string",
-      "field": "posisi_dilamar",
-      "label": "Posisi yang Dilamar",
-      "description": "Posisi, peran, atau divisi magang yang dilamar"
+      "field": "posisi_magang",
+      "label": "Posisi Magang",
+      "description": "Posisi, peran, atau divisi magang yang dituju"
     },
     {
       "type": "date",
@@ -83,144 +133,100 @@
       "description": "Tanggal selesai magang dalam format YYYY-MM-DD"
     }
   ],
-  "SI-MAG": [
+  "SI-PMK": [
     {
       "type": "string",
       "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Nama instansi atau perusahaan tempat izin magang"
-    },
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan permohonan izin pelaksanaan magang"
-    },
-    {
-      "type": "string",
-      "field": "posisi_dilamar",
-      "label": "Posisi yang Dilamar",
-      "description": "Posisi atau unit kerja magang"
-    },
-    {
-      "type": "date",
-      "field": "tanggal_mulai",
-      "label": "Tanggal Mulai",
-      "description": "Tanggal mulai izin magang dalam format YYYY-MM-DD"
-    },
-    {
-      "type": "date",
-      "field": "tanggal_selesai",
-      "label": "Tanggal Selesai",
-      "description": "Tanggal selesai izin magang dalam format YYYY-MM-DD"
-    }
-  ],
-  "SK-KUL": [
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan peruntukan surat keterangan aktif kuliah (misal: tunjangan anak, beasiswa eksternal, lomba)"
-    }
-  ],
-  "SK-BEA": [
-    {
-      "type": "string",
-      "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Instansi yang memerlukan surat keterangan beasiswa"
-    },
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan pengajuan surat keterangan penerimaan atau bebas beasiswa"
-    },
-    {
-      "type": "string",
-      "field": "nama_beasiswa",
-      "label": "Nama Beasiswa",
-      "description": "Nama program beasiswa terkait (atau keterangan beasiswa yang dituju)"
-    }
-  ],
-  "SP-TRA": [
-    {
-      "type": "string",
-      "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Instansi atau pihak penerima transkrip nilai akademik"
-    },
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan permohonan transkrip nilai (misal: lamaran kerja, studi lanjut, magang)"
-    }
-  ],
-  "SP-SKC": [
-    {
-      "type": "string",
-      "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Instansi kepolisian atau lembaga yang meminta surat pengantar kelakuan baik"
-    },
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan pengantar penerbitan SKCK atau keterangan berkelakuan baik"
-    }
-  ],
-  "SP-TAS": [
-    {
-      "type": "string",
-      "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Instansi, perusahaan, atau laboratorium lokasi penelitian tugas akhir / skripsi"
-    },
-    {
-      "type": "string",
-      "field": "judul_tugas_akhir",
-      "label": "Judul Tugas Akhir",
-      "description": "Judul atau topik skripsi / tugas akhir mahasiswa"
-    },
-    {
-      "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan permohonan izin pengambilan data / penelitian tugas akhir"
-    }
-  ],
-  "SI-SUR": [
-    {
-      "type": "string",
-      "field": "instansi_tujuan",
-      "label": "Nama Instansi Tujuan",
-      "description": "Instansi atau lokasi pelaksanaan survei / observasi lapangan"
+      "label": "Instansi / Objek Penelitian",
+      "description": "Nama instansi, lembaga, atau lokasi objek penelitian mata kuliah"
     },
     {
       "type": "string",
       "field": "mata_kuliah",
-      "label": "Mata Kuliah",
-      "description": "Nama mata kuliah yang melandasi kegiatan survei lapangan"
+      "label": "Nama Mata Kuliah",
+      "description": "Nama mata kuliah yang menugaskan penelitian"
     },
     {
       "type": "string",
-      "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan atau topik survei / penelitian yang dilaksanakan"
+      "field": "judul_penelitian",
+      "label": "Topik / Judul Penelitian",
+      "description": "Judul atau topik penelitian mata kuliah"
+    }
+  ],
+  "SI-SP": [
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Instansi / Lokasi Tujuan",
+      "description": "Nama instansi, sekolah, atau lokasi studi pendahuluan / observasi"
     },
     {
-      "type": "date",
-      "field": "tanggal_mulai",
-      "label": "Tanggal Mulai",
-      "description": "Tanggal mulai survei dalam format YYYY-MM-DD"
+      "type": "string",
+      "field": "judul_penelitian",
+      "label": "Topik Studi Pendahuluan",
+      "description": "Topik atau fokus rencana penelitian studi pendahuluan"
+    }
+  ],
+  "SI-PTA": [
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Instansi / Lokasi Penelitian",
+      "description": "Nama instansi, lembaga, atau lokasi penelitian tugas akhir / skripsi"
     },
     {
-      "type": "date",
-      "field": "tanggal_selesai",
-      "label": "Tanggal Selesai",
-      "description": "Tanggal selesai survei dalam format YYYY-MM-DD"
+      "type": "string",
+      "field": "judul_skripsi",
+      "label": "Judul Skripsi / Tugas Akhir",
+      "description": "Judul skripsi atau tugas akhir yang sedang dikerjakan"
+    }
+  ],
+  "SR-PNL": [
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Instansi Tujuan Rekomendasi",
+      "description": "Nama instansi tujuan surat rekomendasi penelitian (misal Kesbangpol, dinas, atau perusahaan)"
+    },
+    {
+      "type": "string",
+      "field": "judul_penelitian",
+      "label": "Judul Penelitian",
+      "description": "Judul penelitian yang diajukan"
+    }
+  ],
+  "SR-BEA": [
+    {
+      "type": "string",
+      "field": "nama_beasiswa",
+      "label": "Nama Program Beasiswa",
+      "description": "Nama program beasiswa yang dilamar"
+    },
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Penyelenggara Beasiswa",
+      "description": "Nama instansi atau yayasan penyelenggara beasiswa"
+    }
+  ],
+  "CUSTOM-UMUM": [
+    {
+      "type": "string",
+      "field": "judul_surat",
+      "label": "Jenis / Perihal Surat",
+      "description": "Judul atau perihal surat pribadi yang dibuat"
+    },
+    {
+      "type": "string",
+      "field": "instansi_tujuan",
+      "label": "Tujuan / Penerima Surat",
+      "description": "Pihak atau instansi penerima surat"
+    },
+    {
+      "type": "string",
+      "field": "keperluan_surat",
+      "label": "Keperluan / Detail Isi Surat",
+      "description": "Rincian maksud dan keperluan surat"
     }
   ],
   "DEFAULT": [
@@ -228,13 +234,13 @@
       "type": "string",
       "field": "instansi_tujuan",
       "label": "Nama Instansi Tujuan",
-      "description": "Nama instansi atau pihak yang menerima surat"
+      "description": "Nama instansi, lembaga, atau pihak penerima surat resmi"
     },
     {
       "type": "string",
       "field": "tujuan_keperluan",
-      "label": "Keperluan Surat",
-      "description": "Tujuan atau keperluan permohonan surat dinas resmi"
+      "label": "Tujuan & Keperluan Surat",
+      "description": "Maksud, tujuan, atau keperluan spesifik dari pengajuan surat ini"
     }
   ]
 }

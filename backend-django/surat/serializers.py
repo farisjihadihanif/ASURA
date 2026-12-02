@@ -76,9 +76,19 @@ class SuratRequestCreateSerializer(serializers.Serializer):
                 "prodi": student_profile.prodi.nama_prodi,
                 "fakultas": student_profile.fakultas.nama_fakultas,
             }
-            student_courses_data = list(
-                student_profile.courses_taken.values("student_id", "course_id", "semester_taken", "status_krs")
-            )
+            student_courses_data = [
+                {
+                    "nim": row["student_id"],
+                    "kode_matkul": row["course_id"],
+                    "student_id": row["student_id"],
+                    "course_id": row["course_id"],
+                    "semester_taken": row["semester_taken"],
+                    "status_krs": row["status_krs"],
+                }
+                for row in student_profile.courses_taken.values(
+                    "student_id", "course_id", "semester_taken", "status_krs"
+                )
+            ]
             run_validators(
                 kode_surat=kode_surat,
                 student_data=student_data,
@@ -244,6 +254,8 @@ class SuratRequestDetailSerializer(serializers.ModelSerializer):
             'kode_surat',
             'nama_surat',
             'nomor_surat_resmi',
+            'nomor_surat_source',
+            'external_number_ref_id',
             'status',
             'signer_nama_override',
             'signer_nip_override',
