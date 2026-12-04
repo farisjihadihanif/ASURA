@@ -34,4 +34,4 @@ COPY . .
 EXPOSE 8000
 
 # 8. Perintah untuk menjalankan Django pakai uvicorn (ASGI server) di port 8000
-CMD ["uvicorn", "core.asgi:application", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py seed_master_data --skip-if-seeded && uvicorn core.asgi:application --host 0.0.0.0 --port ${PORT:-8000}"]
