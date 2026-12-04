@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import authService from "../services/authService";
-import type { RegisterPayload } from "../services/authService";
+import type { RegistrationOtpRequest } from "../services/authService";
 import type { User } from "../types";
 
 interface AuthContextValue {
@@ -8,10 +8,13 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (nip_nim: string, password: string) => Promise<User>;
+  completeGoogleLogin: () => Promise<User>;
   logout: () => Promise<void>;
-  switchAccount: (nip_nim: string) => Promise<void>;
+  deleteAccount: (confirmation: string) => Promise<void>;
+  switchAccount: (userId: string) => Promise<void>;
   addAccount: () => void;
-  register: (payload: RegisterPayload) => Promise<User>;
+  requestRegistrationOtp: (payload: RegistrationOtpRequest) => Promise<{ challenge_id: string; message: string; expires_in: number }>;
+  verifyRegistrationOtp: (challengeId: string, code: string) => Promise<User>;
   refreshUser: () => Promise<void>;
 }
 
@@ -54,17 +57,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return fullUser;
   };
 
+  const completeGoogleLogin = async (): Promise<User> => {
+    const fullUser = await authService.completeGoogleLogin();
+    setUser(fullUser);
+    return fullUser;
+  };
+
   const logout = async () => {
     await authService.logout();
     setUser(null);
   };
 
-  const goHome = (u: User) => {
-    window.location.assign(u.role === "LECTURER" ? "/approvals" : "/chat");
+  const deleteAccount = async (confirmation: string) => {
+    await authService.deleteCurrentAccount(confirmation);
+    setUser(null);
   };
 
-  const switchAccount = async (nip_nim: string) => {
-    const next = await authService.switchTo(nip_nim);
+  const goHome = (u: User) => {
+    const destination = u.role === "ADMIN" ? "/admin" : u.role === "LECTURER" ? "/approvals" : "/chat";
+    window.location.assign(destination);
+  };
+
+  const switchAccount = async (userId: string) => {
+    const next = await authService.switchTo(userId);
     if (next) {
       goHome(next);
     } else {
@@ -73,10 +88,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
-  const register = async (payload: RegisterPayload): Promise<User> => {
-    const res = await authService.register(payload);
+  const requestRegistrationOtp = (payload: RegistrationOtpRequest) =>
+    authService.requestRegistrationOtp(payload);
+
+  const verifyRegistrationOtp = async (challengeId: string, code: string): Promise<User> => {
+    const res = await authService.verifyRegistrationOtp(challengeId, code);
     setUser(res.user);
-    goHome(res.user);
     return res.user;
   };
 
@@ -92,10 +109,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         isAuthenticated: Boolean(user && authService.getToken()),
         isLoading,
         login,
+        completeGoogleLogin,
         logout,
+        deleteAccount,
         switchAccount,
         addAccount,
-        register,
+        requestRegistrationOtp,
+        verifyRegistrationOtp,
         refreshUser,
       }}
     >

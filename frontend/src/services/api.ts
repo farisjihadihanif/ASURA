@@ -1,5 +1,6 @@
 import axios from "axios";
 import type { AxiosError, InternalAxiosRequestConfig } from "axios";
+import { extractApiErrorMessage } from "./apiErrorMessages.mjs";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "";
 
@@ -47,18 +48,7 @@ export function extractErrorMessage(
   };
   const data = err?.response?.data;
   if (!data) return err?.message || fallback;
-  if (typeof data.error === "string") return data.error;
-  if (typeof data.detail === "string") return data.detail;
-  if (data.errors && typeof data.errors === "object") {
-    const msgs: string[] = [];
-    Object.values(data.errors as Record<string, unknown>).forEach((val) => {
-      if (Array.isArray(val)) msgs.push(val.join(", "));
-      else if (typeof val === "string") msgs.push(val);
-    });
-    if (msgs.length > 0) return msgs.join(" ");
-  }
-  if (typeof data.message === "string") return data.message;
-  return fallback;
+  return extractApiErrorMessage(data, fallback);
 }
 
 export default api;

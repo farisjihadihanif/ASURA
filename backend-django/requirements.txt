@@ -19,3 +19,4 @@ django-redis>=5.4.0
 qrcode>=8.0.0
 resend>=0.7.0
 requests>=2.31.0
+google-auth>=2.29.0

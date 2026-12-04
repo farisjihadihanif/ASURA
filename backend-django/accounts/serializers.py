@@ -29,6 +29,8 @@ class GetMeResponseSerializer(serializers.Serializer):
     nama = serializers.CharField(default="Budi Santoso")
     nip_nim = serializers.CharField(default="M0519001")
     role = serializers.CharField(default="STUDENT")
+    email = serializers.EmailField(required=False, allow_blank=True)
+    campus_documents_enabled = serializers.BooleanField(required=False)
     profile = serializers.DictField(
         help_text="Berisi objek profil sesuai role (Student/Lecturer) atau {} jika kosong",
         default={

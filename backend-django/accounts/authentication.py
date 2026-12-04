@@ -11,6 +11,8 @@ class CustomJWTAuthentication(JWTAuthentication):
                 return None
 
             user = User.objects.get(pk=user_id)
+            if not user.is_active:
+                return None
 
             # Tambahkan atribut dinamis agar DRF mengenalinya sebagai user yang terautentikasi
             user.is_authenticated = True

@@ -68,10 +68,22 @@ def generate_custom_letter_body(
     payload = payload_data or {}
     kode = str(kode_surat or payload.get("kode_surat") or "CUSTOM-UMUM").upper()
     is_sakit = kode == "CUSTOM-SAKIT" or "sakit" in str(payload.get("judul_surat") or user_prompt_context).lower()
-    nama_mhs = getattr(getattr(student, "user", None), "nama", "Pemohon")
-    nim_mhs = getattr(student, "nim", None) or getattr(getattr(student, "user", None), "nip_nim", "-")
+    requester_user = getattr(student, "user", None) or student
+    nama_mhs = getattr(requester_user, "nama", "Pemohon")
+    nim_mhs = getattr(student, "nim", None) or (
+        getattr(requester_user, "nip_nim", "-")
+        if getattr(requester_user, "role", "") != "GENERAL"
+        else ""
+    )
     id_label = "NIM" if getattr(student, "nim", None) else "NIP"
-    prodi_mhs = getattr(getattr(student, "prodi", None), "nama_prodi", "Informatika")
+    prodi_mhs = getattr(getattr(student, "prodi", None), "nama_prodi", "")
+    identity_line = f"{id_label} : {nim_mhs}\n" if nim_mhs else ""
+    program_line = f"Program Studi : {prodi_mhs}\n" if getattr(student, "nim", None) else ""
+    identity_context = f"Nama: {nama_mhs}"
+    if nim_mhs:
+        identity_context += f", {id_label}: {nim_mhs}"
+    if prodi_mhs and getattr(student, "nim", None):
+        identity_context += f", Prodi: {prodi_mhs}"
     judul = str(
         payload.get("judul_surat")
         or payload.get("perihal")
@@ -118,13 +130,13 @@ def generate_custom_letter_body(
             "Kamu menulis ISI BADAN SURAT IZIN SAKIT mahasiswa kepada dosen/pengampu kegiatan.\n"
             "ATURAN WAJIB:\n"
             "1. Sudut pandang ORANG PERTAMA ('Saya yang bertanda tangan di bawah ini...'), BUKAN pihak ketiga ('mahasiswa bersangkutan' atau 'kami sampaikan').\n"
-            "2. Cantumkan identitas singkat pemohon: Nama, NIM, dan Program Studi.\n"
+            "2. Cantumkan hanya identitas pemohon yang tersedia; jangan mengarang NIM atau Program Studi.\n"
             "3. Jelaskan secara sopan bahwa pemohon memohon izin tidak dapat mengikuti perkuliahan/kegiatan yang disebutkan karena sakit.\n"
             "4. JANGAN tulis tanggal di atas, JANGAN tulis 'Kepada Yth.' (karena sudah diletakkan di kiri atas template), dan JANGAN tulis blok 'Hormat saya' / tanda tangan di bawah.\n"
             "5. Bebas emoji dan tanpa simbol markdown (** atau `)."
         )
         prompt = (
-            f"Pemohon: {nama_mhs} (NIM: {nim_mhs}, Prodi: {prodi_mhs})\n"
+            f"Pemohon: {identity_context}\n"
             f"Ditujukan kepada: {tujuan or 'Bapak/Ibu Dosen Pengampu'}\n"
             f"Mata Kuliah / Kegiatan: {kegiatan or keperluan or 'Perkuliahan'}\n"
             f"Waktu Izin: {tanggal_izin}\n"
@@ -186,8 +198,8 @@ def generate_custom_letter_body(
             f"Dengan hormat,\n\n"
             f"Saya yang bertanda tangan di bawah ini:\n"
             f"Nama : {nama_mhs}\n"
-            f"{id_label} : {nim_mhs}\n"
-            f"Program Studi : {prodi_mhs}\n\n"
+            f"{identity_line}"
+            f"{program_line}\n"
             f"Dengan ini memohon izin untuk tidak dapat mengikuti kegiatan{mk_line} pada {tanggal_izin} "
             f"dikarenakan kondisi kesehatan yang sedang kurang baik (sakit) dan memerlukan waktu istirahat untuk pemulihan.\n\n"
             f"Demikian surat izin ini saya sampaikan dengan sebenar-benarnya. Atas perhatian dan pengertian Bapak/Ibu, saya ucapkan terima kasih."

@@ -173,6 +173,9 @@ CORS_ALLOWED_ORIGINS = [
         'http://localhost:3000,http://localhost:5173'
     ).split(',') if origin.strip()
 ]
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -248,6 +251,24 @@ RESEND_API_KEY = _load_live_env_var('RESEND_API_KEY')
 DEFAULT_FROM_EMAIL = _load_live_env_var('DEFAULT_FROM_EMAIL', 'bintangwp123@gmail.com')
 TELEGRAM_BOT_TOKEN = _load_live_env_var('TELEGRAM_BOT_TOKEN')
 PUBLIC_VERIFY_BASE_URL = _load_live_env_var('PUBLIC_VERIFY_BASE_URL', 'https://auto-surat-backend.onrender.com').rstrip('/')
+GOOGLE_OAUTH_CLIENT_ID = _load_live_env_var("GOOGLE_OAUTH_CLIENT_ID")
+GOOGLE_OAUTH_CLIENT_SECRET = _load_live_env_var("GOOGLE_OAUTH_CLIENT_SECRET")
+GOOGLE_OAUTH_REDIRECT_URI = _load_live_env_var(
+    "GOOGLE_OAUTH_REDIRECT_URI",
+    "http://localhost:8000/api/accounts/google/callback/",
+)
+GOOGLE_OAUTH_FRONTEND_URL = _load_live_env_var(
+    "GOOGLE_OAUTH_FRONTEND_URL",
+    "http://localhost:5173/auth/google/callback",
+)
+GOOGLE_OAUTH_DESKTOP_REDIRECT_URI = _load_live_env_var(
+    "GOOGLE_OAUTH_DESKTOP_REDIRECT_URI",
+    "http://localhost:8000/api/accounts/google/desktop/callback/",
+)
+TWILIO_ACCOUNT_SID = _load_live_env_var("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = _load_live_env_var("TWILIO_AUTH_TOKEN")
+TWILIO_FROM_NUMBER = _load_live_env_var("TWILIO_FROM_NUMBER")
+STUDENT_STATUS_PROVIDER = _load_live_env_var("STUDENT_STATUS_PROVIDER")
 
 # ==============================================================================
 # KONFIGURASI ALUR PENERBITAN SURAT OTOMATIS (V2: TANPA GATE APPROVAL DOSEN)
@@ -264,4 +285,4 @@ ACADEMIC_NUMBER_API_AUTH_MODE = _load_live_env_var('ACADEMIC_NUMBER_API_AUTH_MOD
 ACADEMIC_NUMBER_API_TOKEN = _load_live_env_var('ACADEMIC_NUMBER_API_TOKEN', '')
 ACADEMIC_NUMBER_API_KEY_HEADER = _load_live_env_var('ACADEMIC_NUMBER_API_KEY_HEADER', 'X-API-Key')
 ACADEMIC_NUMBER_API_TIMEOUT = float(_load_live_env_var('ACADEMIC_NUMBER_API_TIMEOUT', '10'))
-ACADEMIC_NUMBER_FALLBACK_TO_LOCAL = _load_live_env_var('ACADEMIC_NUMBER_FALLBACK_TO_LOCAL', 'True').lower() == 'true'
+ACADEMIC_NUMBER_FALLBACK_TO_LOCAL = _load_live_env_var('ACADEMIC_NUMBER_FALLBACK_TO_LOCAL', 'False').lower() == 'true'

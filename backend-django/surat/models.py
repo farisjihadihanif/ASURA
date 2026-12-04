@@ -19,6 +19,12 @@ class SuratStatus(models.TextChoices):
     REVISION_REQUIRED = "REVISION_REQUIRED", "Revision Required (Revisi Draf AI Diminta)"
 
 
+class AdminLifecycleStatus(models.TextChoices):
+    ACTIVE = "ACTIVE", "Aktif"
+    ARCHIVED = "ARCHIVED", "Diarsipkan"
+    VOIDED = "VOIDED", "Dibatalkan"
+
+
 class ApprovalStatus(models.TextChoices):
     WAITING = "WAITING", "Waiting (Menunggu Giliran)"
     PENDING = "PENDING", "Pending (Aktif Menunggu Keputusan)"
@@ -52,12 +58,20 @@ class SuratNumberCounter(models.Model):
     kode_surat = models.ForeignKey(SuratType, on_delete=models.CASCADE)
     fakultas = models.ForeignKey(Faculty, on_delete=models.CASCADE, null=True, blank=True)
     prodi = models.ForeignKey(Department, on_delete=models.CASCADE, null=True, blank=True)
+    fakultas_scope = models.CharField(max_length=50, default="")
+    prodi_scope = models.CharField(max_length=50, default="")
     tahun = models.IntegerField()
     bulan = models.IntegerField()
     last_number = models.IntegerField(default=0)
 
     class Meta:
         db_table = 'surat_number_counter'
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kode_surat", "fakultas_scope", "prodi_scope", "tahun", "bulan"],
+                name="uniq_asura_number_scope_period",
+            ),
+        ]
 
 
 class ChatThread(models.Model):
@@ -93,17 +107,24 @@ class SuratRequest(models.Model):
     Status = SuratStatus
     StatusChoices = SuratStatus
 
-    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='requests', null=True, blank=True)
+    student = models.ForeignKey(Student, on_delete=models.SET_NULL, related_name='requests', null=True, blank=True)
     requester_lecturer = models.ForeignKey(
         Lecturer,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name='requested_surats',
+        null=True,
+        blank=True,
+    )
+    account_user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        related_name='personal_surats',
         null=True,
         blank=True,
     )
     kode_surat = models.ForeignKey(SuratType, on_delete=models.CASCADE)
     nomor_surat_resmi = models.CharField(max_length=100, null=True, blank=True)
-    nomor_surat_source = models.CharField(max_length=30, default='LOCAL')
+    nomor_surat_source = models.CharField(max_length=30, default='ASURA_LOCAL')
     external_number_ref_id = models.CharField(max_length=150, null=True, blank=True)
     status = models.CharField(
         max_length=50,
@@ -145,13 +166,30 @@ class SuratRequest(models.Model):
         related_name='surat_requests',
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    admin_lifecycle_status = models.CharField(
+        max_length=20,
+        choices=AdminLifecycleStatus.choices,
+        default=AdminLifecycleStatus.ACTIVE,
+        db_index=True,
+    )
+    admin_lifecycle_reason = models.CharField(max_length=500, blank=True, default="")
+    admin_lifecycle_changed_at = models.DateTimeField(null=True, blank=True)
+    admin_lifecycle_changed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="admin_lifecycle_changes",
+    )
 
     @property
     def requester_profile(self):
-        return self.student if self.student_id else self.requester_lecturer
+        return self.student or self.requester_lecturer or self.account_user
 
     @property
     def requester_user(self):
+        if self.account_user_id:
+            return self.account_user
         prof = self.requester_profile
         return getattr(prof, 'user', None) if prof is not None else None
 
@@ -159,6 +197,8 @@ class SuratRequest(models.Model):
     def requester_identifier(self) -> str:
         if self.student_id and self.student is not None:
             return str(self.student.nim or '')
+        if self.account_user_id:
+            return ''
         user_obj = self.requester_user
         return str(getattr(user_obj, 'nip_nim', '') or '')
 
@@ -166,7 +206,9 @@ class SuratRequest(models.Model):
     def requester_role(self) -> str:
         if self.requester_lecturer_id and not self.student_id:
             return 'LECTURER'
-        return 'STUDENT'
+        if self.account_user_id and not self.student_id and not self.requester_lecturer_id:
+            return 'GENERAL'
+        return 'STUDENT' if self.student_id else 'DELETED'
 
     @property
     def requester_prodi(self):
@@ -186,7 +228,7 @@ class SuratApproval(models.Model):
 
     surat_request = models.ForeignKey(SuratRequest, on_delete=models.CASCADE, related_name='approvals')
     step_order = models.IntegerField()
-    approver = models.ForeignKey(Lecturer, on_delete=models.CASCADE)
+    approver = models.ForeignKey(Lecturer, on_delete=models.SET_NULL, null=True, blank=True)
     status = models.CharField(
         max_length=50,
         choices=ApprovalStatus.choices,
@@ -229,6 +271,28 @@ class SuratAuditLog(models.Model):
 
     class Meta:
         db_table = 'surat_audit_logs'
+
+
+class SuratEligibilityAttempt(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        related_name="eligibility_attempts",
+        null=True,
+        blank=True,
+    )
+    kode_surat = models.CharField(max_length=50)
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "surat_eligibility_attempts"
+        indexes = [
+            models.Index(
+                fields=["user", "kode_surat", "-created_at"],
+                name="surat_elig_user__cc7061_idx",
+            ),
+        ]
 
 
 class AgentFeedbackMemory(models.Model):

@@ -81,6 +81,10 @@ function appendBubble(text, sender = 'assistant') {
   $('messages-box').appendChild(div);
   $('messages-box').scrollTop = $('messages-box').scrollHeight;
 }
+function showPersistentNotice(message) {
+  $('persistent-notice-text').textContent = String(message || 'Terjadi kesalahan.');
+  $('persistent-notice').hidden = false;
+}
 async function uploadCustomSignatureDesktop(requestId) {
   const input = document.createElement('input');
   input.type = 'file';
@@ -174,9 +178,16 @@ function renderActionBar(options = [], force = false) {
     printBtn.type = 'button';
     printBtn.className = 'chip-btn dark-chip';
     printBtn.disabled = state.isPrinting;
-    printBtn.textContent = state.isPrinting ? 'Mencetak Otomatis...' : 'Cetak ke Printer';
+    printBtn.textContent = state.isPrinting ? 'Menyiapkan cetak...' : 'Cetak ke Printer';
     printBtn.onclick = () => void printApprovedSurat(state.latestRequest.id);
     row.appendChild(printBtn);
+    const downloadBtn = document.createElement('button');
+    downloadBtn.type = 'button';
+    downloadBtn.className = 'chip-btn';
+    downloadBtn.disabled = state.isPrinting;
+    downloadBtn.textContent = 'Unduh PDF';
+    downloadBtn.onclick = () => void downloadSuratPdf(state.latestRequest.id);
+    row.appendChild(downloadBtn);
   }
   bar.appendChild(row);
   if (state.showEmailBox && state.latestRequest) {
@@ -277,13 +288,14 @@ function applyAuthState(user) {
   const loggedIn = Boolean(user);
   $('view-login').hidden = loggedIn;
   $('view-register').hidden = true;
-  $('view-chat').hidden = !loggedIn;
+  $('view-chat').hidden = !loggedIn || user?.role === 'ADMIN';
+  $('admin-desktop-note').hidden = !loggedIn || user.role !== 'ADMIN';
   $('btn-menu-dropdown').hidden = !loggedIn;
   $('btn-logout').hidden = !loggedIn;
   $('header-dropdown').hidden = true;
   if (loggedIn) {
-    $('user-banner').textContent = `${user.nama} (${user.nip_nim})`;
-    if (!state.threadId) {
+    $('user-banner').textContent = `${user.nama} (${user.nip_nim || user.email || user.phone || user.role})`;
+    if (user.role !== 'ADMIN' && !state.threadId) {
       void initNewThread();
     }
   } else {
@@ -320,9 +332,7 @@ async function initNewThread() {
       body: { title: 'Permohonan Surat (Desktop)' },
     });
     state.threadId = res.thread_id;
-    appendBubble(
-      'Halo, saya ASURA. Sebutkan surat kampus atau surat custom (pribadi) yang ingin kamu buat.'
-    );
+    appendBubble('Halo, saya ASURA. Sebutkan surat kampus atau surat custom yang ingin kamu buat.');
     state.lastMessagesSig = 'init';
   } catch (err) {
     appendBubble(`Gagal terhubung ke server ASURA: ${err.message}`);
@@ -383,7 +393,7 @@ async function sendMessage(text) {
     });
     await refreshThreadState(true);
   } catch (err) {
-    appendBubble(`Terjadi kendala: ${err.message}`);
+    showPersistentNotice(`Terjadi kendala: ${err.message}`);
   } finally {
     $('btn-send').disabled = false;
   }
@@ -405,7 +415,7 @@ async function createAndIssueSurat() {
     });
     await refreshThreadState(true);
   } catch (err) {
-    appendBubble(`Gagal memproses surat: ${err.message}`);
+    showPersistentNotice(`Gagal memproses surat: ${err.message}`);
   }
 }
 async function sendEmailInline(requestId, targetEmail) {
@@ -420,7 +430,7 @@ async function sendEmailInline(requestId, targetEmail) {
   } catch (err) {
     state.showEmailBox = false;
     renderActionBar([], true);
-    appendBubble(`Gagal mengirim email: ${err.message}`);
+    showPersistentNotice(`Gagal mengirim email: ${err.message}`);
   }
 }
 async function printApprovedSurat(requestId) {
@@ -428,25 +438,63 @@ async function printApprovedSurat(requestId) {
   state.isPrinting = true;
   renderActionBar([], true);
   try {
+    const printRes = await window.asuraAPI.printer.printRequest({ requestId, deviceName: '' });
+    if (printRes?.cancelled) {
+      showPersistentNotice('Dialog cetak ditutup; surat belum dicetak dan statusnya tidak diubah.');
+      return;
+    }
     await window.asuraAPI.api.call({
       method: 'POST',
       endpoint: `/api/surat/requests/${requestId}/mark-printed/`,
       body: {},
     });
-    const printRes = await window.asuraAPI.printer.printRequest({ requestId, deviceName: '' });
     await refreshThreadState(true);
-    appendBubble(`ASURA mencetak surat ke: ${printRes?.deviceName || 'Printer Default'}.`);
+    showPersistentNotice(`Surat berhasil dikirim ke printer ${printRes?.deviceName || 'yang dipilih'}.`);
   } catch (err) {
-    appendBubble(`Gagal mencetak otomatis: ${err.message}`);
+    const message = err.message === 'NO_PHYSICAL_PRINTER'
+      ? 'Tidak ditemukan printer fisik yang siap digunakan. Hubungkan printer atau gunakan Unduh PDF.'
+      : err.message === 'PRINT_FAILED'
+        ? 'Pencetakan gagal. Periksa koneksi printer lalu coba lagi, atau gunakan Unduh PDF.'
+        : `Pencetakan tidak berhasil: ${err.message}`;
+    showPersistentNotice(message);
   } finally {
     state.isPrinting = false;
     renderActionBar([], true);
   }
 }
+async function downloadSuratPdf(requestId) {
+  try {
+    const result = await window.asuraAPI.printer.savePdf({ requestId });
+    if (result?.cancelled) {
+      showPersistentNotice('Unduh PDF dibatalkan; tidak ada berkas yang disimpan.');
+      return;
+    }
+    showPersistentNotice('Salinan PDF berhasil disimpan.');
+  } catch (err) {
+    showPersistentNotice(`Unduh PDF gagal: ${err.message}`);
+  }
+}
 document.addEventListener('DOMContentLoaded', async () => {
+  $('persistent-notice-close').addEventListener('click', () => {
+    $('persistent-notice').hidden = true;
+    $('persistent-notice-text').textContent = '';
+  });
   $('mascot-btn').addEventListener('click', () => void openPopup());
   $('btn-close').addEventListener('click', () => void closePopup());
   $('btn-minimize').addEventListener('click', () => void closePopup());
+  window.asuraAPI.auth.onGoogleLoginComplete((user) => {
+    $('google-login-status').hidden = true;
+    $('login-error').hidden = true;
+    applyAuthState(user);
+  });
+  window.asuraAPI.auth.onGoogleLoginError((message) => {
+    $('google-login-status').hidden = true;
+    showPersistentNotice(message);
+  });
+  const savedGoogleLoginError = await window.asuraAPI.auth.getGoogleLoginError();
+  if (savedGoogleLoginError) {
+    showPersistentNotice(savedGoogleLoginError);
+  }
   try {
     const cfg = await window.asuraAPI.config.get();
     if (!cfg?.demoAccounts) $('btn-fill-demo').hidden = true;
@@ -472,17 +520,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     accounts.forEach((a) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'dropdown-item';
-      btn.textContent = `${a.active ? '✓ ' : ''}${a.nama} (${a.nip_nim})`;
+      btn.className = 'account-choice';
       btn.disabled = a.active;
+      btn.setAttribute('aria-current', a.active ? 'true' : 'false');
+      btn.setAttribute(
+        'aria-label',
+        `${a.nama}, ${a.email || a.nip_nim || a.role}${a.active ? ', akun aktif' : ', ganti ke akun ini'}`
+      );
+      const avatar = document.createElement('span');
+      avatar.className = 'account-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = String(a.nama || '?').trim().charAt(0).toUpperCase() || '?';
+      const copy = document.createElement('span');
+      copy.className = 'account-copy';
+      const name = document.createElement('span');
+      name.className = 'account-name';
+      name.textContent = a.nama || a.email || a.role;
+      const identity = document.createElement('span');
+      identity.className = 'account-email';
+      identity.textContent = a.email || a.nip_nim || a.role;
+      copy.append(name, identity);
+      const role = document.createElement('span');
+      role.className = 'account-role';
+      role.textContent = a.role;
+      btn.append(avatar, copy, role);
+      if (a.active) {
+        const active = document.createElement('span');
+        active.className = 'account-current';
+        active.textContent = 'Aktif';
+        btn.appendChild(active);
+      }
       btn.addEventListener('click', async () => {
         try {
-          const u = await window.asuraAPI.auth.switchAccount(a.nip_nim);
+          const u = await window.asuraAPI.auth.switchAccount(a.id);
           await enterAccount(u);
         } catch (err) {
           await enterAccount(null);
-          $('login-error').textContent = err.message;
-          $('login-error').hidden = false;
+          showPersistentNotice(err.message);
         }
       });
       box.appendChild(btn);
@@ -531,21 +605,49 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      const menuWasOpen = !$('header-dropdown').hidden;
       $('header-dropdown').hidden = true;
       $('history-drawer').hidden = true;
+      if (menuWasOpen) $('btn-menu-dropdown').focus();
     }
   });
   $('btn-fill-demo').addEventListener('click', () => {
     $('input-nim').value = 'INF24001';
     $('input-pass').value = '12345678';
   });
-  let regProfile = null;
+  let registrationChallengeId = '';
+  function selectedRegistrationRole() {
+    return document.querySelector('input[name="role"]:checked')?.value || 'GENERAL';
+  }
+  function selectedRegistrationChannel() {
+    return selectedRegistrationRole() === 'STUDENT'
+      ? 'email'
+      : document.querySelector('input[name="channel"]:checked')?.value || 'email';
+  }
+  function syncRegistrationFields() {
+    const isStudent = selectedRegistrationRole() === 'STUDENT';
+    const isPhone = selectedRegistrationChannel() === 'phone';
+    $('reg-channel-fieldset').hidden = isStudent;
+    $('reg-student-hint').hidden = !isStudent;
+    $('reg-destination-label').textContent = isPhone ? 'Nomor HP (format internasional)' : 'Email';
+    $('reg-destination').type = isPhone ? 'tel' : 'email';
+    $('reg-destination').inputMode = isPhone ? 'tel' : 'email';
+    $('reg-destination').autoComplete = isPhone ? 'tel' : 'email';
+    $('reg-destination').placeholder = isStudent
+      ? 'nama@student.uin-suka.ac.id'
+      : isPhone ? '+6281234567890' : '';
+  }
   function resetRegisterForm() {
-    regProfile = null;
-    $('reg-profile').hidden = true;
-    $('reg-fields').style.display = 'none';
-    $('btn-register-submit').style.display = 'none';
+    registrationChallengeId = '';
+    $('reg-otp-fields').hidden = true;
+    $('reg-otp').required = false;
+    $('reg-otp').value = '';
+    $('btn-edit-registration').hidden = true;
+    $('btn-register-submit').textContent = 'Kirim kode verifikasi';
+    $('register-form').action = '/api/accounts/register/otp/request/';
     $('register-error').hidden = true;
+    $('register-status').hidden = true;
+    syncRegistrationFields();
   }
   function showRegister(show) {
     $('view-login').hidden = show;
@@ -554,60 +656,51 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   $('btn-show-register').addEventListener('click', () => showRegister(true));
   $('btn-back-login').addEventListener('click', () => showRegister(false));
-  $('reg-nim').addEventListener('input', resetRegisterForm);
-  async function checkNim() {
-    resetRegisterForm();
-    const nim = $('reg-nim').value.trim();
-    if (nim.length < 4) {
-      $('register-error').textContent = 'Masukkan NIM/NIP terlebih dahulu.';
-      $('register-error').hidden = false;
-      return;
-    }
-    $('btn-reg-check').disabled = true;
-    try {
-      const p = await window.asuraAPI.auth.registerLookup(nim);
-      regProfile = p;
-      const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-      const peran = p.role === 'STUDENT' ? 'Mahasiswa' : 'Dosen' + (p.jabatan ? ' - ' + p.jabatan : '');
-      $('reg-profile').innerHTML =
-        '<div style="font-size:12px;line-height:1.5;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:12px;padding:10px;">' +
-        '<b>Data ditemukan di master kampus</b><br/>Nama: <b>' + esc(p.nama) + '</b><br/>Peran: ' + esc(peran) +
-        '<br/>Fakultas: ' + esc(p.fakultas) + '<br/>Prodi: ' + esc(p.prodi) +
-        (p.role === 'STUDENT' ? '<br/>Angkatan / Semester: ' + esc(p.angkatan) + ' / ' + esc(p.semester_aktif) : '') + '</div>';
-      $('reg-profile').hidden = false;
-      $('reg-fields').style.display = 'flex';
-      $('btn-register-submit').style.display = 'block';
-    } catch (err) {
-      $('register-error').textContent = err.message || 'NIM/NIP tidak ditemukan di data kampus.';
-      $('register-error').hidden = false;
-    } finally {
-      $('btn-reg-check').disabled = false;
-    }
-  }
-  $('btn-reg-check').addEventListener('click', () => void checkNim());
+  document.querySelectorAll('input[name="role"], input[name="channel"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      resetRegisterForm();
+    });
+  });
+  $('btn-edit-registration').addEventListener('click', () => resetRegisterForm());
   $('register-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!regProfile) {
-      void checkNim();
-      return;
-    }
     $('register-error').hidden = true;
+    $('register-status').hidden = true;
     $('btn-register-submit').disabled = true;
     try {
-      const user = await window.asuraAPI.auth.register({
-        nip_nim: regProfile.nip_nim,
-        email: $('reg-email').value.trim(),
-        password: $('reg-pass').value,
-      });
-      $('view-register').hidden = true;
-      applyAuthState(user);
+      if (!registrationChallengeId) {
+        const challenge = await window.asuraAPI.auth.requestRegistrationOtp({
+          role: selectedRegistrationRole(),
+          channel: selectedRegistrationChannel(),
+          name: $('reg-name').value.trim(),
+          destination: $('reg-destination').value.trim(),
+        });
+        registrationChallengeId = challenge.challenge_id;
+        $('reg-otp-fields').hidden = false;
+        $('reg-otp').required = true;
+        $('btn-edit-registration').hidden = false;
+        $('btn-register-submit').textContent = 'Verifikasi dan buat akun';
+        $('register-form').action = '/api/accounts/register/otp/verify/';
+        $('reg-otp-hint').textContent = `Masukkan kode 6 digit yang dikirim. Berlaku ${Math.ceil(challenge.expires_in / 60)} menit; kode hanya dapat dipakai satu kali.`;
+        $('register-status').textContent = challenge.message;
+        $('register-status').hidden = false;
+        $('reg-otp').focus();
+      } else {
+        const user = await window.asuraAPI.auth.verifyRegistrationOtp({
+          challenge_id: registrationChallengeId,
+          code: $('reg-otp').value.trim(),
+        });
+        $('view-register').hidden = true;
+        applyAuthState(user);
+      }
     } catch (err) {
-      $('register-error').textContent = err.message || 'Pendaftaran gagal.';
+      $('register-error').textContent = err.message || 'Verifikasi pendaftaran gagal.';
       $('register-error').hidden = false;
     } finally {
       $('btn-register-submit').disabled = false;
     }
   });
+  syncRegistrationFields();
   $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     $('login-error').hidden = true;
@@ -619,10 +712,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       applyAuthState(user);
     } catch (err) {
-      $('login-error').textContent = err.message || 'Login gagal.';
-      $('login-error').hidden = false;
+      showPersistentNotice(err.message || 'Login gagal.');
     } finally {
       $('btn-login-submit').disabled = false;
+    }
+  });
+  $('btn-google-login').addEventListener('click', async () => {
+    $('login-error').hidden = true;
+    $('google-login-status').hidden = true;
+    $('btn-google-login').disabled = true;
+    try {
+      await window.asuraAPI.auth.loginGoogle();
+      $('google-login-status').textContent = 'Selesaikan login di browser; ASURA akan terbuka kembali setelah berhasil.';
+      $('google-login-status').hidden = false;
+    } catch (err) {
+      showPersistentNotice(err.message || 'Login Google gagal.');
+    } finally {
+      $('btn-google-login').disabled = false;
     }
   });
   $('btn-logout').addEventListener('click', async () => {

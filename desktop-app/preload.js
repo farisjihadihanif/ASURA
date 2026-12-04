@@ -13,12 +13,24 @@ contextBridge.exposeInMainWorld('asuraAPI', {
   auth: {
     getUser: () => ipcRenderer.invoke('session:get-user'),
     login: (credentials) => ipcRenderer.invoke('auth:login', credentials),
+    loginGoogle: () => ipcRenderer.invoke('auth:google-login'),
+    getGoogleLoginError: () => ipcRenderer.invoke('auth:google-get-error'),
+    onGoogleLoginComplete: (callback) => {
+      const listener = (_event, user) => callback(user);
+      ipcRenderer.on('auth:google-complete', listener);
+      return () => ipcRenderer.removeListener('auth:google-complete', listener);
+    },
+    onGoogleLoginError: (callback) => {
+      const listener = (_event, message) => callback(message);
+      ipcRenderer.on('auth:google-error', listener);
+      return () => ipcRenderer.removeListener('auth:google-error', listener);
+    },
     logout: () => ipcRenderer.invoke('auth:logout'),
-    registerLookup: (nipNim) => ipcRenderer.invoke('auth:register-lookup', nipNim),
-    register: (payload) => ipcRenderer.invoke('auth:register', payload),
+    requestRegistrationOtp: (payload) => ipcRenderer.invoke('auth:register-otp-request', payload),
+    verifyRegistrationOtp: (payload) => ipcRenderer.invoke('auth:register-otp-verify', payload),
     listAccounts: () => ipcRenderer.invoke('auth:list-accounts'),
     addAccount: () => ipcRenderer.invoke('auth:add-account'),
-    switchAccount: (nipNim) => ipcRenderer.invoke('auth:switch-account', nipNim)
+    switchAccount: (userId) => ipcRenderer.invoke('auth:switch-account', userId)
   },
   api: {
     call: (request) => ipcRenderer.invoke('api:call', request)
@@ -29,7 +41,8 @@ contextBridge.exposeInMainWorld('asuraAPI', {
   printer: {
     list: () => ipcRenderer.invoke('printer:list'),
     printRequest: (options) => ipcRenderer.invoke('printer:print-request', options),
-    printPdf: (options) => ipcRenderer.invoke('printer:print-pdf', options)
+    printPdf: (options) => ipcRenderer.invoke('printer:print-pdf', options),
+    savePdf: (options) => ipcRenderer.invoke('printer:save-pdf', options)
   },
   notifications: {
     show: (title, body) => ipcRenderer.invoke('notifications:show', title, body)

@@ -169,17 +169,17 @@
             </td>
             {% endif %}
             <td class="text-cell" {% if not logo_url and not logo_data_uri %}style="width: 100%; text-align: center;"{% endif %}>
-                <h3>KEMENTERIAN PENDIDIKAN TINGGI, SAINS, DAN TEKNOLOGI</h3>
-                <h2>UNIVERSITAS INDONESIA EMAS</h2>
-                <h4>FAKULTAS {{ nama_fakultas|default:fakultas|default:"ILMU KOMPUTER"|upper }}</h4>
-                <p>Jl. Kampus Utama No. 1, {{ kota_surat|default:"Semarang" }} | Laman: www.uie.ac.id | Pos-el: info@uie.ac.id</p>
+                <h3>KEMENTERIAN AGAMA REPUBLIK INDONESIA</h3>
+                <h2>UNIVERSITAS ISLAM NEGERI SUNAN KALIJAGA</h2>
+                <h4>FAKULTAS {{ nama_fakultas|default:fakultas|upper }}</h4>
+                <p>Jl. Marsda Adisucipto, {{ kota_surat|default:"Yogyakarta" }} | Laman: www.uin-suka.ac.id</p>
             </td>
         </tr>
     </table>
 
     <!-- JUDUL & NOMOR SURAT -->
     <div class="title-block">
-        <h3>SURAT REKOMENDASI MAGANG</h3>
+        <h3>{{ nama_surat|default:"SURAT IZIN MAGANG" }}</h3>
         <p>Nomor: {{ nomor_surat|default:nomor_surat_resmi }}</p>
     </div>
 
@@ -189,22 +189,22 @@
         <tr>
             <td style="width: 160px;">Nama</td>
             <td style="width: 15px;">:</td>
-            <td><b>{{ nama_penandatangan|default:signer_nama|default:"Dr. Joel Evans, M.T." }}</b></td>
+            <td><b>{{ nama_penandatangan|default:signer_nama }}</b></td>
         </tr>
         <tr>
             <td>NIP</td>
             <td>:</td>
-            <td>{{ nip_penandatangan|default:signer_nip|default:"198001012005011001" }}</td>
+            <td>{{ nip_penandatangan|default:signer_nip }}</td>
         </tr>
         <tr>
             <td>Jabatan</td>
             <td>:</td>
-            <td>{{ jabatan_penandatangan|default:signer_jabatan|default:"Dekan Fakultas" }}</td>
+            <td>{{ jabatan_penandatangan|default:signer_jabatan }}</td>
         </tr>
         <tr>
             <td>Instansi</td>
             <td>:</td>
-            <td>Universitas Indonesia Emas</td>
+            <td>Universitas Islam Negeri Sunan Kalijaga</td>
         </tr>
     </table>
 
@@ -234,7 +234,7 @@
         <tr>
             <td>Semester / T.A.</td>
             <td>:</td>
-            <td>{{ semester_aktif|default:"7" }} / {{ tahun_akademik|default:"2026/2027" }}</td>
+            <td>{{ semester_aktif }} / {{ tahun_akademik }}</td>
         </tr>
     </table>
 
@@ -251,13 +251,13 @@
     <!-- TANDA TANGAN & TTE DIGITAL -->
     <div class="signature-block">
         <div class="tte-box">
-            <strong>DOKUMEN DITANDATANGANI ELEKTRONIK (TTE)</strong>
-            Surat ini sah dan diterbitkan resmi melalui Sistem Informasi AutoSurat.<br>
+            <strong>VERIFIKASI DOKUMEN ASURA</strong>
+            Pindai QR untuk memeriksa dokumen melalui ASURA.<br>
             Verifikasi Keaslian: <span style="word-break: break-all; color: #0056b3;">{{ qr_verification_code|default:nomor_surat }}</span>
         </div>
         <div class="signature-box">
             <p>{{ kota_surat|default:"Semarang" }}, {{ tanggal_surat }}</p>
-            <p>{{ jabatan_penandatangan|default:signer_jabatan|default:"Dekan Fakultas" }},</p>
+            <p>{{ jabatan_penandatangan|default:signer_jabatan }},</p>
             <div style="margin: 6px auto; height: 75px;">
                 {% if qr_code_url %}
                     <img src="{{ qr_code_url }}" alt="QR TTE" class="qr-code-img">
@@ -265,8 +265,8 @@
                     <div style="height: 70px;"></div>
                 {% endif %}
             </div>
-            <p><b><u>{{ nama_penandatangan|default:signer_nama|default:"Dr. Joel Evans, M.T." }}</u></b></p>
-            <p style="font-size: 10pt;">NIP. {{ nip_penandatangan|default:signer_nip|default:"198001012005011001" }}</p>
+            <p><b><u>{{ nama_penandatangan|default:signer_nama }}</u></b></p>
+            <p style="font-size: 10pt;">NIP. {{ nip_penandatangan|default:signer_nip }}</p>
         </div>
         <div class="clear"></div>
     </div>

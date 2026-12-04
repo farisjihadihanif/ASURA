@@ -8,7 +8,9 @@ import {
   PanelLeftClose,
   Trash2,
   ArrowLeft,
+  Settings,
 } from 'lucide-react';
+import { Link } from "react-router-dom";
 import AccountSwitcher from "./AccountSwitcher";
 import type { ChatThreadItem, SuratType, User } from '../types';
 interface StudentSidebarProps {
@@ -78,7 +80,9 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
       {/* JENIS SURAT KAMPUS */}
       <div className="px-3 pt-1 pb-2">
         <div className="text-[10px] font-bold uppercase tracking-wider text-[#857870] mb-1.5 px-1.5">
-          Jenis Surat Kampus
+          {suratTypes.some((item) => !item.kode_surat.toUpperCase().startsWith('CUSTOM'))
+            ? 'Jenis Surat Kampus'
+            : 'Surat Non-Kampus'}
         </div>
         <div className="max-h-56 overflow-y-auto space-y-0.5 pr-1">
           {suratTypes.map((item) => (
@@ -153,6 +157,13 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
           </div>
         </div>
         <div className="flex flex-col gap-1">
+          <Link
+            to="/settings"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[#27211e] hover:bg-[#eadfd7]/50 hover:text-[#d76b3e] font-medium transition cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5 text-[#857870] shrink-0" />
+            <span>Pengaturan</span>
+          </Link>
           <AccountSwitcher />
           <button
             type="button"

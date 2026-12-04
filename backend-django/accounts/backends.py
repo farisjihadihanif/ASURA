@@ -41,12 +41,13 @@ class CustomUserAuthBackend(BaseBackend):
                 except Exception:
                     pass
 
-        if is_valid:
+        if is_valid and user.is_active:
             return user
         return None
 
     def get_user(self, user_id):
         try:
-            return User.objects.get(pk=user_id)
+            user = User.objects.get(pk=user_id)
+            return user if user.is_active else None
         except User.DoesNotExist:
             return None

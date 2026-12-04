@@ -1,4 +1,4 @@
-export type UserRole = "STUDENT" | "LECTURER" | "STAFF" | "ADMIN";
+export type UserRole = "STUDENT" | "LECTURER" | "STAFF" | "ADMIN" | "GENERAL";
 
 export type SuratStatusCode =
   | "SUBMITTED"
@@ -14,9 +14,12 @@ export type SuratStatusCode =
 export interface User {
   id: string;
   nama: string;
-  nip_nim: string;
+  nip_nim?: string | null;
   role: UserRole;
   email?: string;
+  phone?: string;
+  student_email_verified?: boolean;
+  campus_documents_enabled?: boolean;
   profile?: {
     nim?: string;
     prodi?: string;
@@ -54,7 +57,7 @@ export interface SuratRequestListItem {
   id: number;
   nim_mahasiswa: string;
   nama_mahasiswa: string;
-  requester_role?: "STUDENT" | "LECTURER";
+  requester_role?: "STUDENT" | "LECTURER" | "GENERAL";
   kode_surat: string;
   nama_surat: string;
   kategori: string;
@@ -69,7 +72,7 @@ export interface SuratRequestDetail {
   nama_mahasiswa: string;
   prodi_mahasiswa: string;
   fakultas_mahasiswa: string;
-  requester_role?: "STUDENT" | "LECTURER";
+  requester_role?: "STUDENT" | "LECTURER" | "GENERAL";
   kode_surat: string;
   nama_surat: string;
   nomor_surat_resmi: string | null;

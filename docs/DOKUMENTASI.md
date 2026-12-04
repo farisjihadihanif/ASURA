@@ -24,15 +24,15 @@ Fungsi utama:
 7. **Verifikasi keaslian** — memindai QR membuka halaman verifikasi publik.
 8. **Surat kustom pribadi** — surat umum/sakit tanpa kop dan tanpa approval, tidak terlihat oleh dosen.
 9. **Notifikasi** — lonceng notifikasi di web/desktop, juga email dan Telegram bila dikonfigurasi.
-10. **Aktivasi akun berbasis data kampus** — pengguna mendaftar dengan NIM/NIP yang sudah ada di data master, bukan membuat identitas sendiri.
+10. **Pendaftaran dan administrasi akun** — pengguna mendaftar melalui OTP sesuai jalur Umum atau Mahasiswa; administrator mengelola akun dan data penandatangan melalui dashboard terproteksi.
 
-Pengguna: **Mahasiswa** (mengajukan) dan **Dosen/Pejabat** (Kaprodi, Dekan; menyetujui). Tidak ada peran admin.
+Peran aplikasi: **Umum**, **Mahasiswa**, **Dosen/Pejabat**, dan **ADMIN**. Peran ADMIN hanya dapat diberikan melalui provisioning operator; tidak ada pendaftaran ADMIN publik.
 
 ## 3. Teknologi
 
 | Lapisan | Teknologi |
 |---|---|
-| Backend | Python 3.11, Django 5, Django REST Framework, SimpleJWT (autentikasi kustom NIM/NIP), drf-spectacular |
+| Backend | Python 3.11, Django 5, Django REST Framework, SimpleJWT, Google OAuth/OIDC, drf-spectacular |
 | AI | Google Gemini (`google-genai`, model flash dengan fallback), skema Pydantic untuk keluaran terstruktur |
 | PDF & QR | xhtml2pdf, pypdf, `qrcode` |
 | Data | PostgreSQL (Supabase) produksi; SQLite untuk lokal; Redis/`django-redis` untuk state chat; Cloudinary untuk berkas |
@@ -74,8 +74,12 @@ Model data: `Faculty → Department → Course`; `User ↔ Student/Lecturer`; `S
 
 ## 5. Alur
 
-### 5.1 Aktivasi akun
-NIM/NIP dimasukkan → sistem mencari di data master (`GET /api/accounts/register/lookup/`) dan menampilkan nama, fakultas, prodi → pengguna mengisi email dan kata sandi (`POST /api/accounts/register/`) → akun aktif dan dapat login. Akun seed berstatus belum diaktivasi (hash kata sandi tidak valid) sampai langkah ini selesai.
+### 5.1 Masuk dan verifikasi akun
+Pengguna memulai Google OAuth → backend membuat dan memeriksa `state`, `nonce`, dan PKCE verifier → backend menukar authorization code dan memvalidasi tanda tangan, audience, issuer, expiry, email terverifikasi, serta nonce ID token → akun aplikasi dibuat/diperbarui.
+
+Akun umum masuk sebagai `GENERAL` dan hanya dapat membuat surat pribadi/non-kampus. Mahasiswa hanya mendapat role `STUDENT` jika provider status akademik menghubungkan Google `sub` ke NIM; suffix email tidak pernah dipakai sebagai bukti mahasiswa. Setiap pengajuan surat kampus mengambil status akademik terkini dari provider dan menjalankan eligibility server-side sebelum record dibuat. Perubahan UI atau request API langsung tidak dapat melewati pemeriksaan tersebut.
+
+Login NIM/NIP dan aktivasi lama tetap dipertahankan untuk kompatibilitas, tetapi akun tanpa identitas Google yang ditautkan dan sumber status akademik resmi tidak dapat membuat surat kampus.
 
 ### 5.2 Pengajuan surat (alur utama)
 ```
@@ -103,11 +107,42 @@ Pindai QR → `GET /surat/verify/<token>/` → menampilkan keabsahan, nomor sura
 ### 5.6 Endpoint utama (`/api/surat/`)
 `types/`, `request/`, `requests/`, `requests/<id>/`, `requests/<id>/preview-pdf|download-pdf|mark-printed|deliver-email|re-draft/`, `approval/<id>/action/`, `verify/<token>/`, `chat/init/`, `chat/threads/`, `chat/<thread_id>/`, `notifications/` (+ `unread-count/`, `<id>/read/`, `read-all/`). Dokumentasi interaktif tersedia lewat drf-spectacular.
 
-## 6. Data Master (dummy)
+## 6. Data Master (dummy, bukan sumber status resmi)
 
-3 fakultas (Teknik 60, Sains dan Teknologi 70, Kedokteran 80) × 8 prodi (kode 500–507) = 24 prodi; 576 mata kuliah (semester 1–8); 120 dosen (5 per prodi, termasuk Kaprodi dan Dekan); 135 mahasiswa per angkatan (23–26) ditambah akun pengembang. Detail dan daftar NIM: `data-master-kampus.xlsx`.
+Dataset pengembangan berisi 3 fakultas, 24 prodi, 576 mata kuliah, 120 dosen, dan data mahasiswa sintetis. Workbook `data-master-kampus.xlsx` yang ditinjau memuat 540 baris mahasiswa dengan kolom NIM, nama, fakultas, prodi, angkatan, semester, IPK, dan dosen PA, serta katalog mata kuliah; workbook tidak menyediakan status aktif/cuti, pembayaran UKT, pelanggaran, beasiswa, atau KRS per mahasiswa. `run-local.ps1` menjalankan `seed_master_data` dari kode `campus_master.py`, bukan mengimpor workbook. Pada salinan ini semua 540 NIM workbook ada di himpunan NIM hasil seed (seed memiliki satu profil sintetis tambahan); ini hanya mencocokkan NIM, bukan semua nilai akademik. Perubahan workbook tidak otomatis masuk ke database. Workbook dan status database seed tetap hanya untuk pengembangan, bukan bukti kelayakan produksi.
+
+### Integrasi status mahasiswa yang dibutuhkan
+
+Implementasikan class tepercaya yang memenuhi `accounts.student_status.StudentStatusProvider.get_student_status(google_sub, email)` lalu set `STUDENT_STATUS_PROVIDER` ke dotted path class tersebut. Provider wajib mengembalikan instance `StudentStatus` dari sumber resmi kampus dengan `verified=True`, NIM dan nama resmi, nama prodi/fakultas kanonis yang cocok dengan profil Student lokal, serta status akademik, semester, SKS, UKT, disiplin, beasiswa, dan data KRS bila diperlukan. Pengajuan resmi memanggil provider setiap kali; jika provider tidak dikonfigurasi, gagal, atau tidak dapat memverifikasi identitas, surat kampus ditolak. Repository ini belum memiliki connector/API resmi atau adapter SIS, sehingga verifikasi produksi belum tersedia.
+
+Pencocokan NIM/Google terhadap seed Excel sudah dinonaktifkan. `LOCAL_STUDENT_DEMO_MODE` tidak lagi dipakai oleh aplikasi; data seed hanya merupakan fixture katalog/pengembangan, bukan gate registrasi, sumber identitas, atau sumber kelayakan surat.
+
+Konfigurasikan `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_OAUTH_FRONTEND_URL`, dan `GOOGLE_OAUTH_DESKTOP_REDIRECT_URI`; kedua callback backend harus terdaftar persis pada Google OAuth Client. Client secret hanya berada di backend. Aplikasi desktop memakai browser sistem, protocol callback `asura://auth/callback`, tiket satu kali di fragment, dan penukaran PKCE ke backend—JWT tidak dikirim lewat URL. Bila backend berjalan multi-worker, gunakan cache bersama (`REDIS_URL`) untuk state/tiket OAuth.
+
+Pendaftaran baru menyediakan jalur Umum (OTP email atau HP) dan Mahasiswa (OTP email dengan domain persis `student.uin-suka.ac.id`). Backend hanya membuat atau mengubah akun setelah kode benar, belum kedaluwarsa, dan belum digunakan. Email OTP memakai konfigurasi email ASURA (`RESEND_API_KEY` atau `BREVO_API_KEY`/SMTP dan `DEFAULT_FROM_EMAIL`); SMS membutuhkan `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, dan `TWILIO_FROM_NUMBER` dengan nomor format E.164. Provider yang tidak dikonfigurasi menghasilkan error dan tidak membuat akun. Akun tersimpan langsung dapat dibaca lewat `GET /api/accounts/me/`. Google login menautkan akun dengan email yang sama yang sudah diverifikasi; Google domain sendiri tidak menaikkan role menjadi mahasiswa.
+
+Jika login Google berhasil tetapi mahasiswa tidak dapat mengajukan surat kampus, email OTP menetapkan kategori akun saja. Akses kampus memerlukan profil `Student` yang cocok, provider SIS yang memverifikasi Google subject/email ke NIM, dan status akademik resmi terkini untuk eligibility; repository belum menyediakan konektor tersebut. Tanpa sumber itu, permohonan surat kampus ditolak—jangan memakai data seed/Excel atau nilai/status sintetis sebagai pengganti. Pengguna Umum maupun Mahasiswa tetap dapat memakai surat non-kampus/pribadi, tetapi penggunaan tersebut tidak disarankan karena data tersimpan dapat diakses administrasi universitas.
+
+### Akun ADMIN dan dashboard administrasi
+
+Tidak ada self-signup atau endpoint publik untuk menaikkan role. Operator mempromosikan satu akun Google yang sudah ada melalui `python manage.py provision_asura_admin --email <email-terverifikasi>`. Dashboard web `/admin` dan setiap API administrasi memeriksa role `ADMIN`. Fitur meliputi pengelolaan akun dan dosen dengan nonaktifkan alih-alih hapus permanen, pengaturan penandatangan per fakultas, daftar surat terbit/riwayat, event penggunaan, pola pengajuan berulang, serta percobaan yang ditolak oleh eligibility. Navigasi modul berada di sidebar responsif; tabel dapat dicari dan difilter secara lokal. Data dosen dikelompokkan per fakultas. Event penolakan disimpan terpisah dari permohonan/terbitan; dashboard tidak membaca isi percakapan. Perubahan admin dan tindakan siklus hidup surat dicatat dalam audit trail. Surat terbit tidak dihapus atau ditulis ulang: tindakan void/arsip/pemulihan membutuhkan alasan dan mempertahankan nomor serta riwayat asli.
+
+API administrasi menyertakan `account_origin`: `APP_REGISTRATION` untuk akun baru yang dibuat melalui OTP/Google ASURA, `ADMIN_CREATED` untuk akun yang dibuat operator melalui dashboard, `SEED_IMPORT` untuk akun yang dibuat oleh seed, dan `UNKNOWN` untuk akun lama atau akun yang asalnya tidak dapat dipastikan. Migrasi awal mempertahankan baris lama sebagai `UNKNOWN`; data yang ada dapat diperiksa dengan `python manage.py backfill_seed_provenance` (dry-run). Tambahkan `--apply` hanya untuk memperbarui baris yang cocok dengan fingerprint seed struktural yang spesifik: ID akun mengikuti `U-<NIM>`, password marker unusable `!`, dan profil Student atau Lecturer terkait memiliki ID/NIM yang cocok. Perintah tidak memakai nama, email, atau role, dan membiarkan baris ambigu tetap `UNKNOWN`. Seeder memberi label seed hanya pada akun yang dibuat olehnya dan tidak mengubah provenance akun aplikasi.
+
+### Bukti template surat kampus
+
+Folder yang ditinjau berisi 16 PDF (delapan jenis surat, masing-masing dua salinan). Teks yang terbaca mendukung field/isi untuk: surat keterangan aktif (NIM, semester, prodi, pernyataan aktif/tidak cuti); pindah studi (identitas dan rentang semester/tahun akademik); tidak sedang menerima beasiswa (identitas dan pernyataan beasiswa); berkelakuan baik (identitas dan pernyataan perilaku); izin magang (NIM, semester, tujuan); izin observasi dan izin penelitian mata kuliah (konteks mata kuliah, mahasiswa, tujuan, waktu); serta rekomendasi penelitian (identitas, tujuan, metode pengumpulan data, waktu).
+
+Template adalah contoh keluaran, bukan spesifikasi eligibility lengkap. Nomor atau semester pada satu contoh tidak menetapkan batas minimal, dan teks yang terpotong tidak dipakai untuk menambah syarat. Syarat rinci seperti semester/SKS magang, KRS/mata kuliah, catatan etik, atau status beasiswa harus bersumber dari aturan kebijakan yang dikonfirmasi, bukan disimpulkan dari satu surat hasil.
+
+### Penomoran surat ASURA
+
+Mode lokal memakai counter database ASURA per kode surat, fakultas, prodi, bulan, dan tahun, dengan format yang sudah ada `<urutan>/<kode surat>/<kode fakultas>/<bulan>/<tahun>`. Sumber dicatat sebagai `ASURA_LOCAL`; angka ini tidak berasal dari PTIPD. Fallback otomatis dari provider API akademik dinonaktifkan secara default agar kegagalan koneksi tidak mencampur ruang nomor. Pengakuan format ini sebagai nomor surat resmi universitas belum dikonfirmasi dan perlu persetujuan tata naskah/administrasi sebelum produksi.
+
+Surat pribadi/non-kampus tidak disarankan; data yang disimpan dapat diakses oleh administrasi universitas. Notice ini ditampilkan terus-menerus pada halaman chat.
 
 ## 7. Batasan Saat Ini
 - Kode fakultas 70/80 dan pemetaan Dekan/Kaprodi bersifat asumsi, perlu disesuaikan dengan kebijakan kampus.
+- Connector status akademik resmi dan provisioning/pemetaan profil mahasiswa belum tersedia; local demo provider hanya boleh dipakai dengan data seed sintetis dalam `DEBUG=True`.
 - Penggunaan Gemini dibatasi kuota; saat terbatas, AI memakai fallback.
 - Tanda tangan elektronik bersifat internal ASURA (bukan sertifikat TTE tersertifikasi BSrE).

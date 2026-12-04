@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron .",
     "lint": "node --check main.js && node --check preload.js && node --check renderer.js",
+    "test": "node --test oauth-link.test.js",
     "dist": "electron-builder --win portable"
   },
   "devDependencies": {
@@ -18,8 +19,17 @@
     "appId": "id.ac.uinsuka.asura",
     "productName": "ASURA",
     "asar": true,
+    "protocols": [
+      {
+        "name": "ASURA Google sign-in",
+        "schemes": [
+          "asura"
+        ]
+      }
+    ],
     "files": [
       "main.js",
+      "oauth-link.js",
       "preload.js",
       "index.html",
       "renderer.js",

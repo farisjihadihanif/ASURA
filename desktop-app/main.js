@@ -1,7 +1,12 @@
-﻿const { app, BrowserWindow, ipcMain, nativeImage, screen, shell, Tray, Menu, Notification } = require('electron');
+﻿const { app, BrowserWindow, ipcMain, nativeImage, screen, shell, Tray, Menu, Notification, dialog } = require('electron');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
+const {
+  isTrustedGoogleAuthorizeUrl,
+  parseDesktopGoogleCallback,
+} = require('./oauth-link');
 app.disableHardwareAcceleration();
 let mainWindow;
 let tray;
@@ -14,6 +19,21 @@ function holdCollapse(ms = 5000) {
 }
 let blurCollapseTimer = null;
 const API_BASE_URL = (process.env.ASURA_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const APP_PROTOCOL = 'asura';
+const PUBLIC_AUTH_PATHS = new Set([
+  '/api/accounts/login',
+  '/api/accounts/register',
+  '/api/accounts/register/lookup',
+  '/api/accounts/register/otp/request',
+  '/api/accounts/register/otp/verify',
+  '/api/accounts/google/login',
+  '/api/accounts/google/callback',
+  '/api/accounts/google/desktop/start',
+  '/api/accounts/google/desktop/exchange',
+]);
+let pendingDesktopOAuth = null;
+let queuedDesktopOAuthUrl = process.argv.find((arg) => arg.startsWith(`${APP_PROTOCOL}://`)) || null;
+let pendingGoogleLoginError = '';
 const SESSION_FILE = path.join(app.getPath('userData'), 'asura-session.json');
 const PRINT_BRIDGE_PORT = 38911;
 function readSession() {
@@ -33,7 +53,7 @@ function writeSession(data) {
   }
 }
 function withActiveAccount(session) {
-  const accounts = (session.accounts || []).filter((a) => a.user?.nip_nim !== session.user?.nip_nim);
+  const accounts = (session.accounts || []).filter((a) => a.user?.id !== session.user?.id);
   if (session.user && session.access) {
     accounts.unshift({ access: session.access, refresh: session.refresh, user: session.user });
   }
@@ -54,9 +74,11 @@ function extractApiError(payload, fallback) {
 async function callBackend({ method = 'GET', endpoint, path: reqPath, body }) {
   const targetPath = endpoint || reqPath || '/';
   const url = targetPath.startsWith('http') ? targetPath : `${API_BASE_URL}${targetPath.startsWith('/') ? '' : '/'}${targetPath}`;
+  const requestPath = targetPath.split('?', 1)[0].replace(/\/+$/, '') || '/';
+  const isPublicAuthRequest = PUBLIC_AUTH_PATHS.has(requestPath);
   const session = readSession();
   const headers = { 'Content-Type': 'application/json' };
-  if (session.access) {
+  if (session.access && !isPublicAuthRequest) {
     headers['Authorization'] = `Bearer ${session.access}`;
   }
   const doFetch = async (hdrs) => {
@@ -76,7 +98,7 @@ async function callBackend({ method = 'GET', endpoint, path: reqPath, body }) {
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
-  if (res.status === 401 && session.refresh) {
+  if (res.status === 401 && session.refresh && !isPublicAuthRequest) {
     try {
       const refRes = await fetch(`${API_BASE_URL}/api/accounts/token/refresh/`, {
         method: 'POST',
@@ -105,6 +127,119 @@ async function callBackend({ method = 'GET', endpoint, path: reqPath, body }) {
     throw new Error(extractApiError(parsed, `HTTP ${res.status}`));
   }
   return parsed;
+}
+function showGoogleLoginError(message) {
+  pendingGoogleLoginError = message;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    resizeWidget(true);
+    mainWindow.focus();
+    mainWindow.webContents.send('auth:google-error', message);
+  }
+}
+async function beginDesktopGoogleLogin() {
+  if (pendingDesktopOAuth && Date.now() <= pendingDesktopOAuth.expiresAt) {
+    throw new Error('Proses masuk Google sedang berlangsung.');
+  }
+  pendingDesktopOAuth = null;
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const result = await callBackend({
+    method: 'POST',
+    endpoint: '/api/accounts/google/desktop/start/',
+    body: { code_challenge: codeChallenge },
+  });
+  const authorizationUrl = new URL(result.authorization_url);
+  if (
+    !isTrustedGoogleAuthorizeUrl(authorizationUrl.toString()) ||
+    typeof result.state !== 'string' ||
+    !/^[A-Za-z0-9_-]{43}$/.test(result.state)
+  ) {
+    throw new Error('Respons konfigurasi login Google tidak valid.');
+  }
+  pendingDesktopOAuth = {
+    state: result.state,
+    verifier,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+  pendingGoogleLoginError = '';
+  holdCollapse(10 * 60 * 1000);
+  try {
+    await shell.openExternal(authorizationUrl.toString());
+  } catch {
+    pendingDesktopOAuth = null;
+    throw new Error('Browser untuk login Google tidak dapat dibuka.');
+  }
+  return true;
+}
+function desktopGoogleErrorMessage(code) {
+  const messages = {
+    oauth_cancelled: 'Masuk dengan Google dibatalkan.',
+    oauth_state_invalid: 'Sesi login Google tidak cocok atau sudah kedaluwarsa. Mulai login lagi dari aplikasi ASURA.',
+    oauth_code_missing: 'Google tidak mengirim kode login. Silakan coba lagi.',
+    oauth_token_exchange_failed: 'Google menolak proses login. Periksa konfigurasi Redirect URI desktop di Google OAuth Client.',
+    oauth_identity_invalid: 'Identitas Google tidak dapat diverifikasi. Silakan coba lagi.',
+    oauth_account_failed: 'Akun Google tidak dapat diproses. Silakan coba lagi.',
+    oauth_unavailable: 'Layanan login Google sementara tidak tersedia.',
+  };
+  return messages[code] || 'Masuk dengan Google gagal. Silakan coba lagi.';
+}
+async function completeDesktopGoogleLogin(callbackUrl) {
+  const pending = pendingDesktopOAuth;
+  if (!pending) return;
+  if (Date.now() > pending.expiresAt) {
+    pendingDesktopOAuth = null;
+    showGoogleLoginError(desktopGoogleErrorMessage('oauth_state_invalid'));
+    return;
+  }
+  const callback = parseDesktopGoogleCallback(callbackUrl, pending.state);
+  if (!callback) return;
+  pendingDesktopOAuth = null;
+  if (callback.error) {
+    showGoogleLoginError(desktopGoogleErrorMessage(callback.error));
+    return;
+  }
+
+  try {
+    const result = await callBackend({
+      method: 'POST',
+      endpoint: '/api/accounts/google/desktop/exchange/',
+      body: { ticket: callback.ticket, code_verifier: pending.verifier },
+    });
+    if (
+      typeof result.access !== 'string' ||
+      typeof result.refresh !== 'string' ||
+      !result.user ||
+      typeof result.user.id !== 'string'
+    ) {
+      throw new Error('Respons login Google tidak valid.');
+    }
+    const previous = readSession();
+    writeSession(withActiveAccount({
+      access: result.access,
+      refresh: result.refresh,
+      user: result.user,
+      accounts: previous.accounts || [],
+    }));
+    pendingGoogleLoginError = '';
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      resizeWidget(true);
+      mainWindow.focus();
+      mainWindow.webContents.send('auth:google-complete', result.user);
+    }
+  } catch {
+    showGoogleLoginError(desktopGoogleErrorMessage('oauth_account_failed'));
+  }
+}
+function receiveDesktopGoogleCallback(url) {
+  if (!String(url || '').startsWith(`${APP_PROTOCOL}://`)) return;
+  suppressUntil = 0;
+  if (!app.isReady() || !mainWindow) {
+    queuedDesktopOAuthUrl = url;
+    return;
+  }
+  void completeDesktopGoogleLogin(url);
 }
 const isAllowedExternalUrl = (value) => {
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
@@ -189,39 +324,33 @@ async function createWindow() {
   });
 }
 async function resolveTargetPrinter(preferredDeviceName = '') {
-  if (!mainWindow) return { name: preferredDeviceName || '', isVirtual: false };
+  if (!mainWindow) throw new Error('NO_PHYSICAL_PRINTER');
   const printers = await mainWindow.webContents.getPrintersAsync();
-  if (!Array.isArray(printers) || printers.length === 0) {
-    return { name: preferredDeviceName || '', isVirtual: false };
-  }
   const isVirtualName = (n) => /pdf|xps|onenote|fax|webex/i.test(n || '');
+  const physicalPrinters = printers.filter((printer) => !isVirtualName(printer.name));
+  if (physicalPrinters.length === 0) throw new Error('NO_PHYSICAL_PRINTER');
   if (preferredDeviceName) {
-    const exact = printers.find((p) => p.name === preferredDeviceName);
-    if (exact) return { name: exact.name, isVirtual: isVirtualName(exact.name) };
+    const exact = physicalPrinters.find((p) => p.name === preferredDeviceName);
+    if (exact) return { name: exact.name, isVirtual: false };
   }
-  const physicalDefault = printers.find((p) => p.isDefault && !isVirtualName(p.name));
+  const physicalDefault = physicalPrinters.find((p) => p.isDefault);
   if (physicalDefault) return { name: physicalDefault.name, isVirtual: false };
-  const anyPhysical = printers.find((p) => !isVirtualName(p.name));
-  if (anyPhysical) return { name: anyPhysical.name, isVirtual: false };
-  const msPdf = printers.find((p) => /microsoft print to pdf/i.test(p.name));
-  if (msPdf) return { name: msPdf.name, isVirtual: true };
-  const safeFallback = printers.find((p) => !/adobe pdf/i.test(p.name)) || printers[0];
-  return { name: safeFallback.name, isVirtual: isVirtualName(safeFallback.name) };
+  return { name: physicalPrinters[0].name, isVirtual: false };
 }
 async function printPdfDirectToPrinter(requestId, deviceName = '') {
   const res = await callBackend({
     method: 'GET',
     endpoint: `/api/surat/requests/${requestId}/preview-pdf/?encoding=base64`,
   });
-  if (!res || (!res.print_html && !res.pdf_base64)) {
+  if (!res || !res.print_html) {
     throw new Error('Dokumen surat belum tersedia untuk dicetak.');
   }
   const targetPrinter = await resolveTargetPrinter(deviceName);
-  const printableHtml = res.print_html || `<!doctype html><html><body style="font-family:serif;padding:40px;"><h2>Dokumen Resmi ASURA</h2><p>ID Surat: ${requestId}</p></body></html>`;
   const printWin = new BrowserWindow({
     width: 794,
     height: 1123,
     show: false,
+    parent: mainWindow,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -229,29 +358,57 @@ async function printPdfDirectToPrinter(requestId, deviceName = '') {
     },
   });
   try {
-    await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(printableHtml)}`);
+    await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(res.print_html)}`);
     await new Promise((resolve) => setTimeout(resolve, 400));
-    await new Promise((resolve, reject) => {
-      const printOpts = {
-        silent: true,
-        printBackground: true,
-        pageSize: 'A4',
-      };
-      if (targetPrinter.name) {
-        printOpts.deviceName = targetPrinter.name;
-      }
-      printWin.webContents.print(printOpts, (success, failureReason) => {
-        if (!success && failureReason && failureReason !== 'cancelled') {
-          reject(new Error(`Gagal mencetak ke printer (${targetPrinter.name || 'Default'}): ${failureReason}`));
-        } else {
-          resolve(success);
-        }
+    const collapseWasSuppressed = suppressAutoCollapse;
+    suppressAutoCollapse = true;
+    try {
+      const printResult = await new Promise((resolve, reject) => {
+        const printOpts = {
+          silent: false,
+          printBackground: true,
+          pageSize: 'A4',
+          ...(targetPrinter.name ? { deviceName: targetPrinter.name } : {}),
+        };
+        printWin.webContents.print(printOpts, (success, failureReason) => {
+          if (success) resolve({ printed: true, deviceName: targetPrinter.name });
+          else if (failureReason === 'cancelled') resolve({ cancelled: true });
+          else reject(new Error('PRINT_FAILED'));
+        });
       });
-    });
-    return { printed: true, deviceName: targetPrinter.name || 'Printer Default' };
+      return printResult;
+    } finally {
+      suppressAutoCollapse = collapseWasSuppressed;
+    }
   } finally {
     if (!printWin.isDestroyed()) {
       printWin.close();
+    }
+    async function savePdfCopy(requestId) {
+      const res = await callBackend({
+        method: 'GET',
+        endpoint: `/api/surat/requests/${requestId}/preview-pdf/?encoding=base64`,
+      });
+      if (typeof res?.pdf_base64 !== 'string' || !res.pdf_base64) {
+        throw new Error('Dokumen surat belum tersedia untuk diunduh.');
+      }
+      const defaultName = path.basename(String(res.filename || `surat_${requestId}.pdf`));
+      const collapseWasSuppressed = suppressAutoCollapse;
+      suppressAutoCollapse = true;
+      let result;
+      try {
+        result = await dialog.showSaveDialog(mainWindow, {
+          title: 'Unduh salinan PDF',
+          defaultPath: defaultName.toLowerCase().endsWith('.pdf') ? defaultName : `${defaultName}.pdf`,
+          filters: [{ name: 'PDF', extensions: ['pdf'] }],
+        });
+      } finally {
+        suppressAutoCollapse = collapseWasSuppressed;
+      }
+      if (result.canceled || !result.filePath) return { cancelled: true };
+      const outputPath = result.filePath.toLowerCase().endsWith('.pdf') ? result.filePath : `${result.filePath}.pdf`;
+      await fs.promises.writeFile(outputPath, Buffer.from(res.pdf_base64, 'base64'));
+      return { saved: true, filePath: outputPath };
     }
   }
 }
@@ -306,7 +463,28 @@ function registerIpc() {
   ipcMain.handle('window:set-auto-close-lock', (event, locked) => { assertTrustedSender(event); suppressAutoCollapse = Boolean(locked); });
   ipcMain.handle('config:get', (event) => { assertTrustedSender(event); return { apiBaseUrl: API_BASE_URL, demoAccounts: !app.isPackaged }; });
   ipcMain.handle('config:set', (event) => { assertTrustedSender(event); return { apiBaseUrl: API_BASE_URL, demoAccounts: !app.isPackaged }; });
-  ipcMain.handle('session:get-user', (event) => { assertTrustedSender(event); return readSession().user || null; });
+  ipcMain.handle('session:get-user', async (event) => {
+    assertTrustedSender(event);
+    const session = readSession();
+    if (!session.access || !session.user) return null;
+    try {
+      const currentUser = await callBackend({ method: 'GET', endpoint: '/api/accounts/me/' });
+      writeSession(withActiveAccount({ ...readSession(), user: { ...session.user, ...currentUser } }));
+      return readSession().user;
+    } catch {
+      return session.user;
+    }
+  });
+  ipcMain.handle('auth:google-get-error', (event) => {
+    assertTrustedSender(event);
+    const message = pendingGoogleLoginError;
+    pendingGoogleLoginError = '';
+    return message;
+  });
+  ipcMain.handle('auth:google-login', async (event) => {
+    assertTrustedSender(event);
+    return beginDesktopGoogleLogin();
+  });
   ipcMain.handle('auth:login', async (event, credentials) => {
     assertTrustedSender(event);
     const result = await callBackend({
@@ -331,25 +509,25 @@ function registerIpc() {
         await callBackend({ method: 'POST', endpoint: '/api/accounts/logout/', body: { refresh: s.refresh } });
       }
     } catch {} finally {
-      const rest = (s.accounts || []).filter((a) => a.user?.nip_nim !== s.user?.nip_nim);
+      const rest = (s.accounts || []).filter((a) => a.user?.id !== s.user?.id);
       if (rest.length) writeSession({ access: null, refresh: null, user: null, accounts: rest });
       else clearSession();
     }
   });
-  ipcMain.handle('auth:register-lookup', async (event, nipNim) => {
+  ipcMain.handle('auth:register-otp-request', async (event, payload) => {
     assertTrustedSender(event);
-    const res = await callBackend({
-      method: 'GET',
-      endpoint: `/api/accounts/register/lookup/?nip_nim=${encodeURIComponent(String(nipNim || '').trim())}`,
+    return callBackend({
+      method: 'POST',
+      endpoint: '/api/accounts/register/otp/request/',
+      body: payload,
     });
-    return res.data || res;
   });
-  ipcMain.handle('auth:register', async (event, payload) => {
+  ipcMain.handle('auth:register-otp-verify', async (event, payload) => {
     assertTrustedSender(event);
     const result = await callBackend({
       method: 'POST',
-      endpoint: '/api/accounts/register/',
-      body: { nip_nim: payload.nip_nim, email: payload.email, password: payload.password },
+      endpoint: '/api/accounts/register/otp/verify/',
+      body: payload,
     });
     const prev = readSession();
     writeSession(withActiveAccount({
@@ -364,10 +542,12 @@ function registerIpc() {
     assertTrustedSender(event);
     const s = withActiveAccount(readSession());
     return s.accounts.map((a) => ({
+      id: a.user.id,
       nip_nim: a.user.nip_nim,
       nama: a.user.nama,
+      email: a.user.email || '',
       role: a.user.role,
-      active: a.user.nip_nim === readSession().user?.nip_nim,
+      active: a.user.id === readSession().user?.id,
     }));
   });
   ipcMain.handle('auth:add-account', (event) => {
@@ -376,19 +556,19 @@ function registerIpc() {
     writeSession({ access: null, refresh: null, user: null, accounts: s.accounts });
     return true;
   });
-  ipcMain.handle('auth:switch-account', async (event, nipNim) => {
+  ipcMain.handle('auth:switch-account', async (event, userId) => {
     assertTrustedSender(event);
     const s = withActiveAccount(readSession());
-    const target = s.accounts.find((a) => a.user.nip_nim === nipNim);
+    const target = s.accounts.find((a) => a.user.id === userId);
     if (!target) throw new Error('Akun tidak ditemukan.');
     writeSession({ access: target.access, refresh: target.refresh, user: target.user, accounts: s.accounts });
     try {
       const me = await callBackend({ method: 'GET', endpoint: '/api/accounts/me/' });
       const cur = readSession();
-      writeSession(withActiveAccount({ ...cur, user: me && me.nip_nim ? { ...cur.user, ...me } : cur.user }));
+      writeSession(withActiveAccount({ ...cur, user: me?.id ? { ...cur.user, ...me } : cur.user }));
       return readSession().user;
     } catch {
-      const rest = s.accounts.filter((a) => a.user.nip_nim !== nipNim);
+      const rest = s.accounts.filter((a) => a.user.id !== userId);
       writeSession({ access: null, refresh: null, user: null, accounts: rest });
       throw new Error('Sesi akun sudah kedaluwarsa, silakan masuk lagi.');
     }
@@ -418,6 +598,11 @@ function registerIpc() {
     await shell.openPath(filePath);
     return { mode: 'open-pdf' };
   });
+  ipcMain.handle('printer:save-pdf', async (event, { requestId }) => {
+    assertTrustedSender(event);
+    if (!requestId) throw new Error('ID surat tidak valid.');
+    return savePdfCopy(requestId);
+  });
   ipcMain.handle('notifications:show', (event, payload, bodyArg) => {
     assertTrustedSender(event);
     const title = typeof payload === 'object' ? payload.title : payload;
@@ -441,14 +626,32 @@ function createTray() {
 app.on('window-all-closed', (event) => event.preventDefault());
 process.on('uncaughtException', (error) => console.error('[ASURA] uncaughtException', error));
 process.on('unhandledRejection', (error) => console.error('[ASURA] unhandledRejection', error));
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  receiveDesktopGoogleCallback(url);
+});
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
-  app.on('second-instance', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });
+  app.on('second-instance', (_event, commandLine) => {
+    const callbackUrl = commandLine.find((arg) => arg.startsWith(`${APP_PROTOCOL}://`));
+    if (callbackUrl) receiveDesktopGoogleCallback(callbackUrl);
+    if (mainWindow) { mainWindow.show(); mainWindow.focus(); }
+  });
   app.whenReady().then(async () => {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(APP_PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient(APP_PROTOCOL);
+    }
     registerIpc();
     startLocalPrintBridge();
     createTray();
     await createWindow();
+    if (queuedDesktopOAuthUrl) {
+      const callbackUrl = queuedDesktopOAuthUrl;
+      queuedDesktopOAuthUrl = null;
+      receiveDesktopGoogleCallback(callbackUrl);
+    }
   });
 }

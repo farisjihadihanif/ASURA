@@ -252,8 +252,12 @@ class SuratExecutionTools:
         elif isinstance(raw_jabatan, str) and raw_jabatan.strip():
             signer_jabatan = raw_jabatan.strip()
         else:
-            nama_fak = getattr(fakultas_obj, "nama_fakultas", "")
-            signer_jabatan = f"Pimpinan Fakultas {nama_fak}".strip() if nama_fak else "Pejabat Penandatangan"
+            signer_jabatan = ""
+
+        if requester_role == "STUDENT" and not all((signer_nama, signer_nip, signer_jabatan)):
+            raise ValueError(
+                "Penandatangan resmi belum dikonfigurasi untuk fakultas mahasiswa."
+            )
 
         payload = dict(surat_request.payload_data) if isinstance(surat_request.payload_data, dict) else {}
         kota_surat = payload.get("kota_surat") or os.environ.get("UNIVERSITY_CITY", "Yogyakarta")

@@ -36,7 +36,8 @@ if ($Web) {
         npm install
         Pop-Location
     }
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$FrontendDir'; npm run dev -- --host 127.0.0.1 --port 5173"
+    Write-Host "[ASURA] Frontend tersedia di http://localhost:5173 (gunakan localhost, bukan 127.0.0.1 untuk OAuth)." -ForegroundColor Green
+    Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$FrontendDir'; npm run dev -- --host localhost --port 5173"
 }
 if (-not (Test-Path (Join-Path $DesktopDir "node_modules"))) {
     Push-Location $DesktopDir

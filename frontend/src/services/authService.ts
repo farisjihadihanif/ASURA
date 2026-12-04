@@ -3,25 +3,21 @@ import type { AuthResponse, User } from "../types";
 
 const ACCOUNTS_KEY = "asura_accounts";
 
-export interface RegisterLookup {
-  nama: string;
-  role: "STUDENT" | "LECTURER";
-  nip_nim: string;
-  fakultas: string;
-  prodi: string;
-  angkatan?: number;
-  semester_aktif?: number;
-  jabatan?: string;
+export interface RegistrationOtpRequest {
+  role: "GENERAL" | "STUDENT";
+  channel: "email" | "phone";
+  name: string;
+  destination: string;
 }
 
-export interface RegisterPayload {
-  nip_nim: string;
-  email?: string;
-  password: string;
+export interface RegistrationOtpChallenge {
+  challenge_id: string;
+  message: string;
+  expires_in: number;
 }
 
 export interface SavedAccount {
-  nip_nim: string;
+  id: string;
   nama: string;
   role: string;
   access: string;
@@ -31,7 +27,21 @@ export interface SavedAccount {
 
 function readAccounts(): SavedAccount[] {
   try {
-    return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || "[]") as SavedAccount[];
+    const stored = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || "[]") as Array<Partial<SavedAccount>>;
+    if (!Array.isArray(stored)) return [];
+    return stored.flatMap((account) => {
+      const id = account.id || account.user?.id;
+      return id && account.user && account.access && account.refresh
+        ? [{
+            id,
+            nama: account.nama || account.user.nama,
+            role: account.role || String(account.user.role),
+            access: account.access,
+            refresh: account.refresh,
+            user: account.user,
+          }]
+        : [];
+    });
   } catch {
     return [];
   }
@@ -52,8 +62,8 @@ function snapshotActive() {
   if (!access || !refresh || !raw) return;
   try {
     const user = JSON.parse(raw) as User;
-    const list = readAccounts().filter((a) => a.nip_nim !== user.nip_nim);
-    list.unshift({ nip_nim: user.nip_nim, nama: user.nama, role: String(user.role), access, refresh, user });
+    const list = readAccounts().filter((a) => a.id !== user.id);
+    list.unshift({ id: user.id, nama: user.nama, role: String(user.role), access, refresh, user });
     writeAccounts(list.slice(0, 5));
   } catch {
     // abaikan data rusak
@@ -61,10 +71,63 @@ function snapshotActive() {
 }
 
 export const authService = {
-  async login(nip_nim: string, password: string): Promise<AuthResponse> {
-    const response = await api.post<AuthResponse>("/api/accounts/login/", {
-      nip_nim,
-      password,
+  getGoogleLoginUrl(): string {
+    return api.getUri({ url: "/api/accounts/google/login/" });
+  },
+
+  async completeGoogleLogin(): Promise<User> {
+    const callback = new URLSearchParams(window.location.hash.slice(1));
+    const access = callback.get("access");
+    const refresh = callback.get("refresh");
+    const error = new URLSearchParams(window.location.search).get("error");
+    window.history.replaceState(null, "", window.location.pathname);
+
+    if (error) {
+      const messages: Record<string, string> = {
+        oauth_cancelled: "Masuk dengan Google dibatalkan.",
+        oauth_state_invalid:
+          "Sesi login Google tidak cocok. Mulai lagi dari http://localhost:5173 dan jangan berganti ke 127.0.0.1.",
+        oauth_code_missing:
+          "Google tidak mengirim kode login. Silakan mulai ulang proses masuk.",
+        oauth_token_exchange_failed:
+          "Google menolak proses login. Pastikan Redirect URI backend terdaftar persis di Google OAuth Client dan coba lagi.",
+        oauth_identity_invalid:
+          "Identitas Google tidak dapat diverifikasi. Silakan coba lagi atau gunakan akun Google lain.",
+        oauth_account_failed:
+          "Akun Google tidak dapat diproses. Silakan coba lagi.",
+      };
+      throw new Error(messages[error] || "Masuk dengan Google gagal. Silakan coba lagi.");
+    }
+    if (!access || !refresh) {
+      throw new Error("Respons masuk Google tidak lengkap. Silakan coba lagi.");
+    }
+
+    localStorage.setItem("asura_access_token", access);
+    localStorage.setItem("asura_refresh_token", refresh);
+    try {
+      const user = await this.getMe();
+      localStorage.setItem("asura_user_info", JSON.stringify(user));
+      snapshotActive();
+      return user;
+    } catch (error) {
+      localStorage.removeItem("asura_access_token");
+      localStorage.removeItem("asura_refresh_token");
+      localStorage.removeItem("asura_user_info");
+      throw error;
+    }
+  },
+
+  async requestRegistrationOtp(payload: RegistrationOtpRequest): Promise<RegistrationOtpChallenge> {
+    const response = await api.post<RegistrationOtpChallenge>("/api/accounts/register/otp/request/", {
+      ...payload,
+    });
+    return response.data;
+  },
+
+  async verifyRegistrationOtp(challengeId: string, code: string): Promise<AuthResponse> {
+    const response = await api.post<AuthResponse>("/api/accounts/register/otp/verify/", {
+      challenge_id: challengeId,
+      code,
     });
     const data = response.data;
     if (data.access) {
@@ -76,15 +139,8 @@ export const authService = {
     return data;
   },
 
-  async lookupRegister(nipNim: string): Promise<RegisterLookup> {
-    const response = await api.get<{ data: RegisterLookup }>("/api/accounts/register/lookup/", {
-      params: { nip_nim: nipNim },
-    });
-    return response.data.data;
-  },
-
-  async register(payload: RegisterPayload): Promise<AuthResponse> {
-    const response = await api.post<AuthResponse>("/api/accounts/register/", payload);
+  async login(nip_nim: string, password: string): Promise<AuthResponse> {
+    const response = await api.post<AuthResponse>("/api/accounts/login/", { nip_nim, password });
     const data = response.data;
     if (data.access) {
       localStorage.setItem("asura_access_token", data.access);
@@ -107,7 +163,7 @@ export const authService = {
       const raw = localStorage.getItem("asura_user_info");
       try {
         const me = raw ? (JSON.parse(raw) as User) : null;
-        if (me) writeAccounts(readAccounts().filter((a) => a.nip_nim !== me.nip_nim));
+        if (me) writeAccounts(readAccounts().filter((a) => a.id !== me.id));
       } catch {
         // abaikan
       }
@@ -115,6 +171,15 @@ export const authService = {
       localStorage.removeItem("asura_refresh_token");
       localStorage.removeItem("asura_user_info");
     }
+  },
+
+  async deleteCurrentAccount(confirmation: string): Promise<void> {
+    const user = this.getCurrentUser();
+    await api.delete("/api/accounts/me/delete/", { data: { confirmation } });
+    if (user) writeAccounts(readAccounts().filter((account) => account.id !== user.id));
+    localStorage.removeItem("asura_access_token");
+    localStorage.removeItem("asura_refresh_token");
+    localStorage.removeItem("asura_user_info");
   },
 
   async getMe(): Promise<User> {
@@ -137,9 +202,9 @@ export const authService = {
   },
 
   /** Pindah ke akun tersimpan tanpa password. Mengembalikan user, atau null jika sesi sudah kedaluwarsa. */
-  async switchTo(nip_nim: string): Promise<User | null> {
+  async switchTo(userId: string): Promise<User | null> {
     snapshotActive();
-    const target = readAccounts().find((a) => a.nip_nim === nip_nim);
+    const target = readAccounts().find((a) => a.id === userId);
     if (!target) return null;
     localStorage.setItem("asura_access_token", target.access);
     localStorage.setItem("asura_refresh_token", target.refresh);
@@ -154,7 +219,7 @@ export const authService = {
         snapshotActive();
         return me;
       } catch {
-        writeAccounts(readAccounts().filter((a) => a.nip_nim !== nip_nim));
+        writeAccounts(readAccounts().filter((a) => a.id !== userId));
         localStorage.removeItem("asura_access_token");
         localStorage.removeItem("asura_refresh_token");
         localStorage.removeItem("asura_user_info");

@@ -13,16 +13,29 @@ from accounts.campus_master import (
 from accounts.models import (
     Course, Department, Faculty, Lecturer, Student, StudentCourse, User,
 )
+from accounts.provenance import has_deterministic_seed_signature
 
 
 def _upsert_user(nip: str, nama: str, role: str) -> User:
     """Buat user bila belum ada; bila sudah ada (data lama) pertahankan id/password, hanya samakan nama & peran."""
     user = User.objects.filter(nip_nim=nip).first()
     if user is None:
-        return User.objects.create(id=f"U-{nip}", nip_nim=nip, nama=nama, role=role, password=_unclaimed_password())
+        return User.objects.create(
+            id=f"U-{nip}",
+            nip_nim=nip,
+            nama=nama,
+            role=role,
+            password=_unclaimed_password(),
+            account_origin=User.AccountOrigin.SEED_IMPORT,
+        )
+    if (
+        user.account_origin == User.AccountOrigin.UNKNOWN
+        and has_deterministic_seed_signature(user)
+    ):
+        user.account_origin = User.AccountOrigin.SEED_IMPORT
     user.nama = nama
     user.role = role
-    user.save(update_fields=["nama", "role"])
+    user.save(update_fields=["nama", "role", "account_origin"])
     return user
 
 

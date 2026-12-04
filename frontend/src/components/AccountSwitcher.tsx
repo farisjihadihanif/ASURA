@@ -25,13 +25,13 @@ export const AccountSwitcher: React.FC = () => {
       {open && (
         <div className="mt-1 mb-1 rounded-xl border border-[#eadfd7] bg-white p-1 shadow-sm">
           {accounts.map((a) => {
-            const active = a.nip_nim === user?.nip_nim;
+            const active = a.id === user?.id;
             return (
               <button
-                key={a.nip_nim}
+                key={a.id}
                 type="button"
                 disabled={active}
-                onClick={() => void switchAccount(a.nip_nim)}
+                onClick={() => void switchAccount(a.id)}
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[#fbf5f0] disabled:cursor-default cursor-pointer"
               >
                 <span className="w-6 h-6 rounded-full bg-[#d76b3e] text-white font-bold text-[10px] flex items-center justify-center shrink-0">
@@ -39,7 +39,7 @@ export const AccountSwitcher: React.FC = () => {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold text-[#27211e]">{a.nama}</span>
-                  <span className="block truncate text-[10px] text-[#857870]">{a.nip_nim}</span>
+                  <span className="block truncate text-[10px] text-[#857870]">{a.user.email || a.user.nip_nim || a.user.phone || a.role}</span>
                 </span>
                 {active && <Check className="w-3.5 h-3.5 text-[#d76b3e] shrink-0" />}
               </button>

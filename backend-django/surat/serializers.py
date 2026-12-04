@@ -9,7 +9,6 @@ from .models import (
     SuratAuditLog,
     AgentFeedbackMemory,
 )
-from .services.validators import run_validators
 
 
 class SuratRequestCreateSerializer(serializers.Serializer):
@@ -60,42 +59,6 @@ class SuratRequestCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError("Autentikasi diperlukan untuk mengajukan surat.")
 
         user = request.user
-        if hasattr(user, 'student_profile'):
-            student_profile = user.student_profile
-            student_data = {
-                "nim": student_profile.nim,
-                "status_akademik": student_profile.status_akademik,
-                "status_pembayaran_ukt": student_profile.status_pembayaran_ukt,
-                "semester_aktif": student_profile.semester_aktif,
-                "total_sks_lulus": student_profile.total_sks_lulus,
-                "ipk_kumulatif": student_profile.ipk_kumulatif,
-                "catatan_pelanggaran_etik": student_profile.catatan_pelanggaran_etik,
-                "status_disiplin_kampus": student_profile.status_disiplin_kampus,
-                "status_beasiswa_aktif": student_profile.status_beasiswa_aktif,
-                "nama_beasiswa_aktif": student_profile.nama_beasiswa_aktif,
-                "prodi": student_profile.prodi.nama_prodi,
-                "fakultas": student_profile.fakultas.nama_fakultas,
-            }
-            student_courses_data = [
-                {
-                    "nim": row["student_id"],
-                    "kode_matkul": row["course_id"],
-                    "student_id": row["student_id"],
-                    "course_id": row["course_id"],
-                    "semester_taken": row["semester_taken"],
-                    "status_krs": row["status_krs"],
-                }
-                for row in student_profile.courses_taken.values(
-                    "student_id", "course_id", "semester_taken", "status_krs"
-                )
-            ]
-            run_validators(
-                kode_surat=kode_surat,
-                student_data=student_data,
-                payload=payload,
-                student_courses_data=student_courses_data,
-            )
-
         return data
 
 

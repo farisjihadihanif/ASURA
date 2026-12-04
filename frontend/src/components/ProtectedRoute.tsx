@@ -29,7 +29,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return (
       <Navigate
-        to={user.role === "LECTURER" ? "/approvals" : "/chat"}
+        to={user.role === "ADMIN" ? "/admin" : user.role === "LECTURER" ? "/approvals" : "/chat"}
         replace
       />
     );

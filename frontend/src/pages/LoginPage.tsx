@@ -28,11 +28,7 @@ export const LoginPage: React.FC = () => {
     setLoading(true);
     try {
       const loggedUser = await login(nipNim.trim(), password);
-      if (loggedUser.role === "LECTURER") {
-        navigate("/approvals", { replace: true });
-      } else {
-        navigate("/chat", { replace: true });
-      }
+      navigate(loggedUser.role === "ADMIN" ? "/admin" : loggedUser.role === "LECTURER" ? "/approvals" : "/chat", { replace: true });
     } catch (err) {
       setError(
         extractErrorMessage(err, "NIM/NIP atau kata sandi tidak valid."),
@@ -68,26 +64,32 @@ export const LoginPage: React.FC = () => {
               <div className="flex flex-wrap gap-2">
                 {recent.map((a) => (
                   <button
-                    key={a.nip_nim}
+                    key={a.id}
                     type="button"
-                    onClick={() => void switchAccount(a.nip_nim)}
+                    onClick={() => void switchAccount(a.id)}
                     className="px-3 py-1.5 rounded-full border border-[#eadfd7] bg-[#fbf5f0] text-xs font-semibold text-[#27211e] hover:border-[#d76b3e] cursor-pointer"
                   >
-                    {a.nama} <span className="text-[#857870] font-medium">({a.nip_nim})</span>
+                    {a.nama} <span className="text-[#857870] font-medium">({a.user.email || a.user.nip_nim || a.user.phone || a.role})</span>
                   </button>
                 ))}
               </div>
             </div>
           )}
           <div>
-            <label className="block text-xs font-bold text-[#27211e] mb-1.5">
+            <label htmlFor="login-identifier" className="block text-xs font-bold text-[#27211e] mb-1.5">
               NIM / NIP
             </label>
             <div className="relative">
               <UserIcon className="w-4 h-4 text-[#857870] absolute left-3.5 top-3" />
               <input
+                id="login-identifier"
+                name="username"
                 type="text"
                 required
+                autoComplete="username"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={nipNim}
                 onChange={(e) => setNipNim(e.target.value)}
                 placeholder="NIM atau NIP"
@@ -97,14 +99,17 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-[#27211e] mb-1.5">
+            <label htmlFor="login-password" className="block text-xs font-bold text-[#27211e] mb-1.5">
               Kata Sandi
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-[#857870] absolute left-3.5 top-3" />
               <input
+                id="login-password"
+                name="password"
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Masukkan kata sandi"
@@ -114,7 +119,7 @@ export const LoginPage: React.FC = () => {
           </div>
 
           {error && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+            <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
               {error}
             </div>
           )}
@@ -133,6 +138,19 @@ export const LoginPage: React.FC = () => {
               </>
             )}
           </button>
+
+          <div className="flex items-center gap-3 text-[10px] font-semibold uppercase tracking-wider text-[#a99c93]">
+            <span className="h-px flex-1 bg-[#eadfd7]" />
+            atau
+            <span className="h-px flex-1 bg-[#eadfd7]" />
+          </div>
+          <a
+            href={authService.getGoogleLoginUrl()}
+            className="w-full min-h-11 px-4 rounded-xl border border-[#d8cec7] bg-white hover:bg-[#fbf5f0] text-sm font-bold text-[#27211e] flex items-center justify-center gap-2 transition"
+          >
+            <span aria-hidden="true" className="text-base font-extrabold text-[#4285f4]">G</span>
+            Masuk dengan Google
+          </a>
 
           <p className="text-center text-xs text-[#857870]">
             Belum punya akun?{" "}

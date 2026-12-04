@@ -7,13 +7,15 @@ import RegisterPage from "./pages/RegisterPage";
 import StudentChatPage from "./pages/StudentChatPage";
 import LecturerApprovalsPage from "./pages/LecturerApprovalsPage";
 import VerifySuratPage from "./pages/VerifySuratPage";
+import GoogleCallbackPage from "./pages/GoogleCallbackPage";
+import AdminDashboardPage from "./pages/AdminDashboardPage";
 
 const HomeRedirect: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
   if (isLoading) return null;
   if (!isAuthenticated || !user) return <Navigate to="/login" replace />;
   return (
-    <Navigate to={user.role === "LECTURER" ? "/approvals" : "/chat"} replace />
+    <Navigate to={user.role === "ADMIN" ? "/admin" : user.role === "LECTURER" ? "/approvals" : "/chat"} replace />
   );
 };
 
@@ -23,14 +25,23 @@ export const App: React.FC = () => {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute allowedRoles={["ADMIN"]}>
+                <AdminDashboardPage />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/verify" element={<VerifySuratPage />} />
           <Route path="/verify/:token" element={<VerifySuratPage />} />
 
           <Route
             path="/chat"
             element={
-              <ProtectedRoute allowedRoles={["STUDENT", "LECTURER"]}>
+              <ProtectedRoute allowedRoles={["STUDENT", "LECTURER", "GENERAL"]}>
                 <StudentChatPage />
               </ProtectedRoute>
             }
@@ -38,7 +49,7 @@ export const App: React.FC = () => {
           <Route
             path="/chat/:threadId"
             element={
-              <ProtectedRoute allowedRoles={["STUDENT", "LECTURER"]}>
+              <ProtectedRoute allowedRoles={["STUDENT", "LECTURER", "GENERAL"]}>
                 <StudentChatPage />
               </ProtectedRoute>
             }

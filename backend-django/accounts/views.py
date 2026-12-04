@@ -5,7 +5,10 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
 from rest_framework_simplejwt.exceptions import TokenError
 from drf_spectacular.utils import extend_schema
+from django.conf import settings
 
+from .account_deletion import AccountDeletionError, SELF_DELETE_CONFIRMATION, permanently_delete_account
+from .authentication import CustomJWTAuthentication
 from .models import User, Student, Lecturer
 from .serializers import (
     LoginSerializer,
@@ -54,7 +57,7 @@ class LoginAPIView(APIView):
         refresh = RefreshToken()
         refresh['user_id'] = user_obj.id
         refresh['role'] = user_obj.role
-        refresh['nip_nim'] = user_obj.nip_nim
+        refresh['nip_nim'] = user_obj.nip_nim or ""
 
         return Response({
             "message": "Login berhasil",
@@ -63,9 +66,11 @@ class LoginAPIView(APIView):
             "user": {
                 "id": user_obj.id,
                 "nama": user_obj.nama,
-                "nip_nim": user_obj.nip_nim,
+                "nip_nim": user_obj.nip_nim or "",
                 "role": user_obj.role
-                ,"email": user_obj.email
+                ,"email": user_obj.email,
+                "phone": user_obj.phone or "",
+                "student_email_verified": user_obj.student_email_verified
             }
         }, status=status.HTTP_200_OK)
 
@@ -110,9 +115,18 @@ class GetMeAPIView(APIView):
         return Response({
             "id": user_obj.id,
             "nama": user_obj.nama,
-            "nip_nim": user_obj.nip_nim,
+            "nip_nim": user_obj.nip_nim or "",
             "role": user_obj.role,
             "email": user_obj.email,
+            "phone": user_obj.phone or "",
+            "student_email_verified": user_obj.student_email_verified,
+            "campus_documents_enabled": bool(
+                user_obj.role == "STUDENT"
+                and user_obj.student_email_verified
+                and user_obj.google_sub
+                and Student.objects.filter(user=user_obj).exists()
+                and getattr(settings, "STUDENT_STATUS_PROVIDER", "")
+            ),
             "profile": profile_data
         }, status=status.HTTP_200_OK)
         
@@ -190,7 +204,7 @@ class TokenRefreshAPIView(APIView):
             token = RefreshToken(refresh_token)
             user_id = token.get("user_id")
             user_obj = User.objects.filter(pk=user_id).first()
-            if not user_obj:
+            if not user_obj or not user_obj.is_active:
                 return Response(
                     {"status": "error", "message": "Pengguna tidak ditemukan."},
                     status=status.HTTP_401_UNAUTHORIZED,
@@ -206,3 +220,25 @@ class TokenRefreshAPIView(APIView):
                 {"status": "error", "message": "Refresh token tidak valid atau sudah kedaluwarsa."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+
+
+class SelfDeleteAccountAPIView(APIView):
+    authentication_classes = [CustomJWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request):
+        if request.data.get("confirmation") != SELF_DELETE_CONFIRMATION:
+            return Response(
+                {"message": f"Ketik {SELF_DELETE_CONFIRMATION} untuk menghapus akun secara permanen."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            permanently_delete_account(
+                user_id=request.user.pk,
+                actor=request.user,
+                action="ACCOUNT_SELF_DELETED",
+                reason="Penghapusan mandiri oleh pemilik akun",
+            )
+        except AccountDeletionError as exc:
+            return Response({"message": str(exc)}, status=exc.status_code)
+        return Response(status=status.HTTP_204_NO_CONTENT)

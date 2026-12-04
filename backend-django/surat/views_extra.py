@@ -54,8 +54,7 @@ def _user_can_view_surat(user, surat_req: SuratRequest) -> bool:
 
 
 def _resolve_signer(surat_req: SuratRequest):
-    """(nama, nip, jabatan) penandatangan: override payload -> dosen yang meng-ACC -> pejabat resmi."""
-    payload = surat_req.payload_data or {}
+    """Resolve the approved official signer without trusting requester-supplied payload fields."""
     lec = None
     approved = surat_req.approvals.filter(status="APPROVED").select_related("approver__user").order_by("-step_order").first()
     if approved:
@@ -65,11 +64,18 @@ def _resolve_signer(surat_req: SuratRequest):
         kode = getattr(getattr(surat_req, "kode_surat", None), "kode_surat", None)
         lec = resolve_official_approver(requester, kode)
     user = getattr(lec, "user", None)
-    jab = (getattr(lec, "jabatan_struktural", None) or [""])[0] if lec else ""
+    raw_jabatan = getattr(lec, "jabatan_struktural", None) if lec else None
+    jab = (
+        raw_jabatan[0]
+        if isinstance(raw_jabatan, (list, tuple)) and raw_jabatan
+        else raw_jabatan.strip()
+        if isinstance(raw_jabatan, str)
+        else ""
+    )
     return (
-        surat_req.signer_nama_override or payload.get("_signer_nama") or getattr(user, "nama", "") or "Pejabat Penandatangan",
-        surat_req.signer_nip_override or payload.get("_signer_nip") or getattr(user, "nip_nim", "") or "-",
-        payload.get("_signer_jabatan") or jab,
+        (surat_req.signer_nama_override or "").strip() or getattr(user, "nama", ""),
+        (surat_req.signer_nip_override or "").strip() or getattr(user, "nip_nim", ""),
+        jab,
     )
 
 
@@ -79,13 +85,12 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
     requester_nama = getattr(requester_user, "nama", None) or "-"
     requester_id = surat_req.requester_identifier or "-"
     is_lecturer = surat_req.requester_role == "LECTURER"
-    prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "Teknik Informatika"
-    fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "Sains dan Teknologi")
+    prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "-"
+    fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "-")
     semester_mhs = getattr(requester, "semester_aktif", "-")
     tahun_akademik = getattr(requester, "tahun_akademik", "-")
     jabatan_pemohon = ", ".join(getattr(requester, "jabatan_struktural", None) or []) if is_lecturer else ""
-    fakultas_code = getattr(surat_req.requester_fakultas, "id", None) or "UNIV"
-    nomor_resmi = surat_req.nomor_surat_resmi or f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/{fakultas_code}/{timezone.now().year}"
+    nomor_resmi = surat_req.nomor_surat_resmi or "-"
     payload = surat_req.payload_data or {}
     nama_surat = str(payload.get("judul_surat") or surat_req.kode_surat.nama_surat or "SURAT KETERANGAN RESMI")
     id_word = "NIP" if is_lecturer else "NIM"
@@ -199,10 +204,9 @@ def _ensure_pdf_on_disk(surat_req: SuratRequest) -> str:
         requester_nama = getattr(requester_user, "nama", None) or "-"
         requester_id = surat_req.requester_identifier or "-"
         is_lecturer = surat_req.requester_role == "LECTURER"
-        prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "Teknik Informatika"
-        fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "Sains dan Teknologi")
-        fakultas_code = getattr(surat_req.requester_fakultas, "id", None) or "UNIV"
-        nomor_resmi = surat_req.nomor_surat_resmi or f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/{fakultas_code}/{timezone.now().year}"
+        prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "-"
+        fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "-")
+        nomor_resmi = surat_req.nomor_surat_resmi or "-"
         id_word = "NIP" if is_lecturer else "NIM"
         effective_content = (
             (surat_req.final_approved_content or "").strip()
@@ -223,8 +227,8 @@ def _ensure_pdf_on_disk(surat_req: SuratRequest) -> str:
                 "nim": requester_id,
                 "program_studi": prodi_nama,
                 "fakultas": fakultas_nama,
-                "semester_aktif": getattr(requester, "semester_aktif", "-"),
-                "tahun_akademik": getattr(requester, "tahun_akademik", "-"),
+                "semester_aktif": getattr(requester, "semester_aktif", "") if requester else "",
+                "tahun_akademik": getattr(requester, "tahun_akademik", "") if requester else "",
                 "final_approved_content": effective_content,
                 "isi_surat": effective_content,
                 "payload": surat_req.payload_data or {},
@@ -480,7 +484,6 @@ class SuratUploadSignatureAPIView(APIView):
         surat_req.save(update_fields=["payload_data"])
         st = surat_req.requester_profile
         req_user = surat_req.requester_user
-        is_custom = _is_custom_surat(surat_req)
         signer_nama, signer_nip, signer_jabatan = _resolve_signer(surat_req)
         generate_and_save_official_pdf({
             "id": surat_req.id,
@@ -489,22 +492,18 @@ class SuratUploadSignatureAPIView(APIView):
             "is_custom_personal": is_custom,
             "requester_role": surat_req.requester_role,
             "jabatan_pemohon": ", ".join(getattr(st, "jabatan_struktural", None) or []) if surat_req.requester_role == "LECTURER" else "",
-            "nomor_surat": surat_req.nomor_surat_resmi or (
-                f"CUSTOM/{surat_req.id:03d}/2026"
-                if is_custom
-                else f"{surat_req.id:03d}/{surat_req.kode_surat.kode_surat}/FT/2026"
-            ),
+            "nomor_surat": surat_req.nomor_surat_resmi or "-",
             "nama_surat": pdata.get("judul_surat") or surat_req.kode_surat.nama_surat,
             "nama_mahasiswa": getattr(req_user, "nama", "-"),
             "nim": surat_req.requester_identifier or "-",
-            "program_studi": getattr(surat_req.requester_prodi, "nama_prodi", None) or "Informatika",
-            "fakultas": getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "Teknik",
+            "program_studi": getattr(surat_req.requester_prodi, "nama_prodi", None) or "-",
+            "fakultas": getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "-",
             "semester_aktif": getattr(st, "semester_aktif", "-"),
             "tahun_akademik": getattr(st, "tahun_akademik", "-"),
             "final_approved_content": surat_req.final_approved_content or surat_req.ai_original_draft or "",
             "isi_surat": surat_req.final_approved_content or surat_req.ai_original_draft or "",
             "payload": pdata,
-            "qr_verification_code": surat_req.qr_verification_code or f"ASURA-{surat_req.id}",
+            "qr_verification_code": surat_req.qr_verification_code or "-",
             "nama_penandatangan": signer_nama,
             "nip_penandatangan": signer_nip,
             "jabatan_penandatangan": signer_jabatan,

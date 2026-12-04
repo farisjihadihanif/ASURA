@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import close_old_connections
 from django.db.models import Q
 from rest_framework import permissions, status
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -16,6 +17,11 @@ from rest_framework.views import APIView
 
 from accounts.authentication import CustomJWTAuthentication
 from accounts.models import Lecturer, Student
+from accounts.student_status import (
+    StudentStatus,
+    StudentStatusProviderUnavailable,
+    resolve_student_status,
+)
 
 from .agents.backend_bridge import persist_attachments_for_request
 from .agents.letter_agent import (
@@ -29,6 +35,7 @@ from .models import (
     ApprovalStatus,
     SuratApproval,
     SuratAuditLog,
+    SuratEligibilityAttempt,
     SuratRequest,
     SuratStatus,
     SuratType,
@@ -53,6 +60,84 @@ from .services.notifications import notify_user
 from .services.eligibility import check_eligibility
 
 logger = logging.getLogger(__name__)
+
+
+class StudentStatusUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "Validasi status mahasiswa sedang tidak tersedia."
+    default_code = "student_status_unavailable"
+
+
+def _authoritative_student_for_user(user) -> tuple[Student, StudentStatus]:
+    if getattr(user, "role", "") != "STUDENT" or not getattr(user, "student_email_verified", False):
+        raise PermissionDenied(
+            "Verifikasi mahasiswa melalui OTP menggunakan email @student.uin-suka.ac.id sebelum mengajukan surat kampus."
+        )
+    if not getattr(user, "google_sub", None):
+        raise PermissionDenied(
+            "Masuk dengan Google memakai alamat email mahasiswa yang sudah diverifikasi untuk menghubungkan akun."
+        )
+    try:
+        student = Student.objects.select_related("user", "prodi", "fakultas").get(user=user)
+    except Student.DoesNotExist as exc:
+        raise StudentStatusUnavailable(
+            "Email OTP memverifikasi akun mahasiswa, tetapi profil dan status akademik resmi belum tersedia."
+        ) from exc
+
+    try:
+        student_status = resolve_student_status(
+            google_sub=user.google_sub,
+            email=user.email,
+        )
+    except StudentStatusProviderUnavailable as exc:
+        raise StudentStatusUnavailable(
+            "Validasi akademik belum tersedia; pengajuan surat kampus ditolak."
+        ) from exc
+    except Exception as exc:
+        logger.exception("Authoritative student-status lookup failed.")
+        raise StudentStatusUnavailable(
+            "Validasi akademik gagal; pengajuan surat kampus ditolak."
+        ) from exc
+
+    if not student_status or not student_status.verified:
+        raise PermissionDenied("Status mahasiswa tidak dapat diverifikasi oleh sumber data akademik.")
+    if student_status.nim != student.nim:
+        raise PermissionDenied("Identitas mahasiswa dari sumber akademik tidak cocok dengan profil akun.")
+    if (
+        student_status.prodi != student.prodi.nama_prodi
+        or student_status.fakultas != student.fakultas.nama_fakultas
+    ):
+        raise PermissionDenied("Program studi atau fakultas belum cocok dengan data akademik terverifikasi.")
+    return student, student_status
+
+
+def _sync_student_status_snapshot(student: Student, student_status: StudentStatus) -> None:
+    fields = (
+        "semester_aktif",
+        "total_sks",
+        "total_sks_lulus",
+        "tahun_akademik",
+        "tahun_masuk",
+        "status_akademik",
+        "status_pembayaran_ukt",
+        "ipk_kumulatif",
+        "catatan_pelanggaran_etik",
+        "status_disiplin_kampus",
+        "status_beasiswa_aktif",
+        "nama_beasiswa_aktif",
+    )
+    for field in fields:
+        setattr(student, field, getattr(student_status, field))
+    student.save(update_fields=fields)
+
+
+def _record_eligibility_attempt(user, kode_surat: str, reason: str) -> None:
+    safe_reason = " ".join(str(reason).split())[:500]
+    SuratEligibilityAttempt.objects.create(
+        user=user,
+        kode_surat=str(kode_surat)[:50],
+        reason=safe_reason or "Persyaratan eligibility tidak terpenuhi.",
+    )
 
 
 def _mark_surat_request_failed(surat_request_id: int, error_code: str, error_reason: str) -> None:
@@ -539,6 +624,21 @@ class ChatSessionMessageAPIView(APIView):
             )
 
         intent = session_data.get("intent")
+        if (
+            intent
+            and not str(intent).upper().startswith("CUSTOM")
+            and (
+                getattr(request.user, "role", "") != "STUDENT"
+                or not getattr(request.user, "google_sub", None)
+            )
+        ):
+            return Response(
+                {
+                    "status": "error",
+                    "message": "Surat kampus hanya dapat diajukan melalui akun mahasiswa Google.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
         slots = session_data.get("slots", {})
         waiting_confirmation = session_data.get("is_waiting_for_switch_confirmation", False)
 
@@ -770,7 +870,25 @@ def _resolve_requester_profile_and_metadata(user):
                 "peran": "LECTURER",
             },
         )
-    return (None, None, {})
+    if getattr(user, "role", "") == "STUDENT":
+        return (
+            "STUDENT",
+            None,
+            {
+                "nama": getattr(user, "nama", ""),
+                "email": getattr(user, "email", ""),
+                "peran": "STUDENT",
+            },
+        )
+    return (
+        "GENERAL",
+        None,
+        {
+            "nama": getattr(user, "nama", ""),
+            "email": getattr(user, "email", ""),
+            "peran": "GENERAL",
+        },
+    )
 
 
 class SuratRequestRedraftAPIView(APIView):
@@ -784,7 +902,7 @@ class SuratRequestRedraftAPIView(APIView):
 
     def post(self, request, pk=None):
         req_role, req_profile, student_metadata = _resolve_requester_profile_and_metadata(request.user)
-        if not req_role or req_profile is None:
+        if not req_role or (req_role in {"STUDENT", "LECTURER"} and req_profile is None):
             return Response(
                 {"status": "error", "errors": "Hanya mahasiswa atau dosen/penanggung jawab yang dapat merevisi pengajuan."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -804,6 +922,8 @@ class SuratRequestRedraftAPIView(APIView):
         owner_user = surat_req.requester_user
         if owner_user is None or owner_user.pk != request.user.pk:
             return Response({"status": "error", "errors": "Akses ditolak."}, status=status.HTTP_403_FORBIDDEN)
+        if req_role == "GENERAL" and not str(surat_req.kode_surat.kode_surat or "").upper().startswith("CUSTOM"):
+            return Response({"status": "error", "errors": "Akun umum hanya dapat merevisi surat pribadi."}, status=status.HTTP_403_FORBIDDEN)
 
         serializer = ReDraftSuratRequestSerializer(data=request.data)
         if not serializer.is_valid():
@@ -864,9 +984,20 @@ class SuratTypeListAPIView(ListAPIView):
         from django.db.models import Q
         from .services.campus_catalog import CATALOG_CODES
         # Hanya katalog kampus aktif + surat custom.
-        return SuratType.objects.filter(
+        queryset = SuratType.objects.filter(
             Q(kode_surat__in=CATALOG_CODES) | Q(kode_surat__startswith='CUSTOM')
-        ).order_by('kategori', 'nama_surat')
+        )
+        user = self.request.user
+        if not (
+            getattr(user, "is_authenticated", False)
+            and getattr(user, "role", "") == "STUDENT"
+            and getattr(user, "student_email_verified", False)
+            and getattr(user, "google_sub", None)
+            and Student.objects.filter(user=user).exists()
+            and getattr(settings, "STUDENT_STATUS_PROVIDER", "")
+        ):
+            queryset = queryset.filter(kode_surat__startswith="CUSTOM")
+        return queryset.order_by('kategori', 'nama_surat')
 
 
 class SuratRequestCreateAPIView(APIView):
@@ -880,7 +1011,7 @@ class SuratRequestCreateAPIView(APIView):
 
     def post(self, request):
         req_role, req_profile, student_metadata = _resolve_requester_profile_and_metadata(request.user)
-        if not req_role or req_profile is None:
+        if not req_role or (req_role == "LECTURER" and req_profile is None):
             return Response(
                 {
                     "status": "error",
@@ -911,13 +1042,70 @@ class SuratRequestCreateAPIView(APIView):
         except SuratType.DoesNotExist:
             return Response({"status": "error", "errors": "Jenis surat tidak ditemukan."}, status=status.HTTP_404_NOT_FOUND)
 
-        if req_role == "STUDENT":
-            not_eligible = check_eligibility(req_profile, surat_type.kode_surat)
+        is_custom = str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
+        authoritative_status = None
+        if not is_custom and req_role != "STUDENT":
+            return Response(
+                {
+                    "status": "error",
+                    "message": "Surat kampus hanya tersedia bagi mahasiswa dengan status akademik terverifikasi.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not is_custom:
+            try:
+                req_profile, authoritative_status = _authoritative_student_for_user(request.user)
+            except PermissionDenied as exc:
+                return Response(
+                    {"status": "error", "message": str(exc.detail)},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            except StudentStatusUnavailable as exc:
+                return Response(
+                    {"status": "error", "message": str(exc.detail)},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            not_eligible = check_eligibility(authoritative_status, surat_type.kode_surat)
             if not_eligible:
+                _record_eligibility_attempt(request.user, surat_type.kode_surat, not_eligible)
                 return Response(
                     {"status": "error", "message": not_eligible, "errors": not_eligible},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            try:
+                from .services.validators import run_validators
+                run_validators(
+                    kode_surat=surat_type.kode_surat,
+                    student_data=authoritative_status.to_validator_data(),
+                    payload=serializer.validated_data.get("payload_data") or {},
+                    student_courses_data=authoritative_status.student_courses_data,
+                )
+            except ValidationError as exc:
+                _record_eligibility_attempt(
+                    request.user,
+                    surat_type.kode_surat,
+                    str(exc.detail),
+                )
+                return Response(
+                    {"status": "error", "message": str(exc.detail), "errors": exc.detail},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            _sync_student_status_snapshot(req_profile, authoritative_status)
+            request.user.nama = authoritative_status.nama
+            request.user.save(update_fields=["nama"])
+            student_metadata.update(
+                {
+                    "nim": authoritative_status.nim,
+                    "nama": authoritative_status.nama,
+                    "prodi": authoritative_status.prodi,
+                    "fakultas": authoritative_status.fakultas,
+                    "semester_aktif": authoritative_status.semester_aktif,
+                    "tahun_akademik": authoritative_status.tahun_akademik,
+                    "status_akademik": authoritative_status.status_akademik,
+                    "peran": "STUDENT",
+                }
+            )
 
         user_prompt_context = serializer.validated_data.get("user_prompt_context", "")
         initial_payload = serializer.validated_data.get("payload_data") or {}
@@ -930,6 +1118,11 @@ class SuratRequestCreateAPIView(APIView):
         surat_req = SuratRequest.objects.create(
             student=req_profile if req_role == "STUDENT" else None,
             requester_lecturer=req_profile if req_role == "LECTURER" else None,
+            account_user=(
+                request.user
+                if req_role == "GENERAL" or (req_role == "STUDENT" and req_profile is None)
+                else None
+            ),
             kode_surat=surat_type,
             status=SuratStatus.SUBMITTED,
             payload_data=initial_payload,
@@ -1063,7 +1256,7 @@ class SuratRequestListAPIView(ListAPIView):
             if not getattr(settings, 'REQUIRE_MANUAL_APPROVAL', False):
                 return _filter_non_custom_for_lecturer(non_custom, lecturer).order_by('-created_at')
             return non_custom.filter(approvals__approver=lecturer).order_by('-created_at').distinct()
-        return SuratRequest.objects.all().order_by('-created_at')
+        return SuratRequest.objects.filter(account_user=user).order_by('-created_at')
 
 
 class SuratRequestDetailAPIView(RetrieveAPIView):
@@ -1075,9 +1268,9 @@ class SuratRequestDetailAPIView(RetrieveAPIView):
         user = self.request.user
         if hasattr(user, 'student_profile'):
             return SuratRequest.objects.filter(student=user.student_profile)
-        non_custom = SuratRequest.objects.exclude(kode_surat__kode_surat__startswith='CUSTOM')
         if hasattr(user, 'lecturer_profile'):
             lecturer = user.lecturer_profile
+            non_custom = SuratRequest.objects.exclude(kode_surat__kode_surat__startswith='CUSTOM')
             if not getattr(settings, 'REQUIRE_MANUAL_APPROVAL', False):
                 scoped = _filter_non_custom_for_lecturer(non_custom, lecturer)
                 return SuratRequest.objects.filter(
@@ -1086,7 +1279,7 @@ class SuratRequestDetailAPIView(RetrieveAPIView):
             return SuratRequest.objects.filter(
                 Q(pk__in=non_custom.values('pk')) | Q(requester_lecturer=lecturer)
             )
-        return non_custom
+        return SuratRequest.objects.filter(account_user=user)
 
 
 class LecturerApprovalActionAPIView(APIView):

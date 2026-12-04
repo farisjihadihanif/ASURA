@@ -160,7 +160,9 @@
       position: absolute;
       top: 38px;
       right: 12px;
-      width: 200px;
+      width: min(292px, calc(100vw - 28px));
+      max-height: min(360px, calc(100vh - 90px));
+      overflow-y: auto;
       background: #ffffff;
       border: 1px solid #eadfd7;
       border-radius: 14px;
@@ -189,6 +191,53 @@
     }
     #account-list { border-top: 1px solid #eadfd7; margin: 2px 0; padding-top: 3px; display: flex; flex-direction: column; gap: 2px; }
     #account-list[hidden] { display: none !important; }
+    .account-choice {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 54px;
+      padding: 8px 9px;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      background: transparent;
+      color: #27211e;
+      text-align: left;
+      cursor: pointer;
+    }
+    .account-choice:hover:not(:disabled), .account-choice:focus-visible {
+      border-color: #eadfd7;
+      background: #fbf5f0;
+      outline: none;
+    }
+    .account-choice[aria-current="true"] { border-color: #f0c4ae; background: #fff7f2; }
+    .account-choice:disabled { cursor: default; opacity: 1; }
+    .account-avatar {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      place-items: center;
+      border-radius: 11px;
+      background: #f3e5dc;
+      color: #a64e2d;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .account-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+    .account-name, .account-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .account-name { font-size: 11.5px; font-weight: 750; }
+    .account-email { color: #857870; font-size: 10px; }
+    .account-role {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      background: #f4eee9;
+      padding: 3px 6px;
+      color: #65584f;
+      font-size: 9px;
+      font-weight: 750;
+      text-transform: uppercase;
+    }
+    .account-current { color: #9c4c2b; font-size: 9px; font-weight: 800; }
     .dropdown-item[hidden] { display: none !important; }
     .dropdown-item:hover {
       background: #fbf5f0;
@@ -272,7 +321,7 @@
       font-size: 12.5px;
       outline: none;
     }
-    .text-input:focus { border-color: #d76b3e; }
+    .text-input:focus-visible { border-color: #a44222; outline: 2px solid #a44222; outline-offset: 2px; }
     .primary-btn {
       width: 100%;
       padding: 11px;
@@ -280,6 +329,17 @@
       border-radius: 12px;
       background: #d76b3e;
       color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .google-btn {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #dfd2c8;
+      border-radius: 12px;
+      background: #ffffff;
+      color: #27211e;
       font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
@@ -293,7 +353,52 @@
       cursor: pointer;
       text-align: center;
     }
+    .registration-choice { display:flex; gap:7px; }
+    .registration-choice label {
+      flex:1; border:1px solid #dfd2c8; border-radius:12px; padding:9px;
+      display:flex; align-items:flex-start; gap:7px; font-size:11.5px; cursor:pointer;
+    }
+    .registration-choice input { accent-color:#a44222; margin-top:2px; }
+    .registration-choice label:has(input:checked) { border-color:#a44222; background:#fff6f1; }
+    .register-fieldset { border:0; margin:0; padding:0; }
+    .register-fieldset legend { font-size:11px; font-weight:700; margin-bottom:5px; }
     #login-error { color: #b91c1c; font-size: 11.5px; }
+    #google-login-status { color: #6e625b; font-size: 11.5px; }
+    #persistent-notice {
+      margin: 8px 10px 0;
+      padding: 10px 12px;
+      border: 1px solid #f0b5ac;
+      border-radius: 12px;
+      background: #fff3f1;
+      color: #862d24;
+      font-size: 11.5px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    #persistent-notice[hidden] { display: none !important; }
+    #admin-desktop-note {
+      margin: 8px 10px 0;
+      padding: 10px 12px;
+      border: 1px solid #d9c9bc;
+      border-radius: 12px;
+      background: #fffdfa;
+      color: #51443c;
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+    #admin-desktop-note[hidden] { display: none !important; }
+    .notice-row { display: flex; align-items: flex-start; gap: 10px; }
+    #persistent-notice-text { flex: 1; }
+    #persistent-notice-close {
+      flex: 0 0 auto;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-weight: 800;
+      text-decoration: underline;
+      cursor: pointer;
+    }
     #view-chat {
       flex: 1;
       display: flex;
@@ -418,7 +523,7 @@
           <button id="menu-switch" class="dropdown-item" type="button">
             <span>Ganti Akun</span>
           </button>
-          <div id="account-list" hidden></div>
+          <div id="account-list" role="group" aria-label="Akun tersimpan" hidden></div>
           <button id="btn-logout" class="dropdown-item" type="button" hidden>
             <span>Keluar</span>
           </button>
@@ -434,39 +539,67 @@
         </button>
       </div>
     </div>
+    <div id="persistent-notice" role="alert" aria-live="assertive" hidden>
+      <div class="notice-row">
+        <span id="persistent-notice-text"></span>
+        <button id="persistent-notice-close" type="button">Tutup</button>
+      </div>
+      <div id="admin-desktop-note" role="status" hidden>
+        Akun admin berhasil masuk. Dashboard CMS admin tersedia melalui aplikasi web ASURA.
+      </div>
+    </div>
     <div id="view-login">
       <p class="login-desc">
-        Masuk dengan akun <strong>Mahasiswa</strong> untuk membuat surat akademik maupun surat custom.
+        Masuk memakai Google atau akun lama. Akun baru mendaftar dengan email/nomor HP dan verifikasi kode.
       </p>
       <form id="login-form" style="display:flex;flex-direction:column;gap:10px;">
         <div>
           <label class="field-label" for="input-nim">NIM Mahasiswa</label>
-          <input id="input-nim" class="text-input" type="text" placeholder="NIM atau NIP" required />
+          <input id="input-nim" class="text-input" type="text" name="username" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="NIM atau NIP" required />
         </div>
         <div>
           <label class="field-label" for="input-pass">Kata Sandi</label>
-          <input id="input-pass" class="text-input" type="password" placeholder="••••••••" required />
+          <input id="input-pass" class="text-input" type="password" name="password" autocomplete="current-password" placeholder="••••••••" required />
         </div>
-        <div id="login-error" hidden></div>
+        <div id="login-error" role="alert" aria-live="polite" hidden></div>
         <button id="btn-login-submit" class="primary-btn" type="submit">Masuk ke ASURA</button>
       </form>
+      <button id="btn-google-login" class="google-btn" type="button">Masuk dengan Google</button>
+      <div id="google-login-status" role="status" aria-live="polite" hidden></div>
       <button id="btn-fill-demo" class="demo-link" type="button" hidden>Isi Akun Demo</button>
       <button id="btn-show-register" class="demo-link" type="button">Belum punya akun? Daftar</button>
     </div>
     <div id="view-register" hidden>
-      <p class="login-desc">Aktivasi akun memakai <strong>NIM / NIP</strong> dari data kampus.</p>
-      <form id="register-form" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;max-height:100%;">
-        <div style="display:flex;gap:6px;">
-          <input id="reg-nim" class="text-input" type="text" placeholder="NIM / NIP" required style="flex:1;" />
-          <button id="btn-reg-check" class="primary-btn" type="button" style="width:auto;padding:0 14px;">Cek</button>
+      <p class="login-desc">Pilih jenis akun; akun mahasiswa perlu email berdomain <strong>student.uin-suka.ac.id</strong> dan kode OTP.</p>
+      <form id="register-form" method="post" action="/api/accounts/register/otp/request/" style="display:flex;flex-direction:column;gap:9px;overflow-y:auto;max-height:100%;">
+        <fieldset class="register-fieldset">
+          <legend>Jenis akun</legend>
+          <div class="registration-choice">
+            <label><input type="radio" name="role" value="GENERAL" checked /><span><b>Umum</b><br/>Email atau HP</span></label>
+            <label><input type="radio" name="role" value="STUDENT" /><span><b>Mahasiswa</b><br/>Email student UIN</span></label>
+          </div>
+        </fieldset>
+        <fieldset id="reg-channel-fieldset" class="register-fieldset">
+          <legend>Kanal verifikasi</legend>
+          <div class="registration-choice">
+            <label><input type="radio" name="channel" value="email" checked />Email</label>
+            <label><input type="radio" name="channel" value="phone" />Nomor HP</label>
+          </div>
+        </fieldset>
+        <label class="field-label" for="reg-name">Nama</label>
+        <input id="reg-name" name="name" class="text-input" type="text" autocomplete="name" maxlength="255" required />
+        <label id="reg-destination-label" class="field-label" for="reg-destination">Email</label>
+        <input id="reg-destination" name="destination" class="text-input" type="email" autocomplete="email" required />
+        <div id="reg-student-hint" class="login-desc" hidden>Email harus berakhir dengan <strong>@student.uin-suka.ac.id</strong>. Kategori mahasiswa tidak membuktikan status akademik aktif atau kelayakan surat.</div>
+        <div id="reg-otp-fields" hidden>
+          <label class="field-label" for="reg-otp">Kode verifikasi</label>
+          <p id="reg-otp-hint" class="login-desc">Masukkan kode 6 digit yang dikirim. Kode hanya dapat dipakai satu kali.</p>
+          <input id="reg-otp" name="code" class="text-input" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" />
         </div>
-        <div id="reg-profile" hidden></div>
-        <div id="reg-fields" style="display:none;flex-direction:column;gap:8px;">
-          <input id="reg-email" class="text-input" type="email" placeholder="Email (untuk pengiriman surat)" />
-          <input id="reg-pass" class="text-input" type="password" placeholder="Buat kata sandi (min. 8 karakter)" minlength="8" />
-        </div>
-        <div id="register-error" hidden></div>
-        <button id="btn-register-submit" class="primary-btn" type="submit" style="display:none;">Aktifkan Akun dan Masuk</button>
+        <button id="btn-edit-registration" class="demo-link" type="button" hidden>Ubah data pendaftaran</button>
+        <div id="register-error" role="alert" aria-live="polite" hidden></div>
+        <div id="register-status" role="status" aria-live="polite" hidden></div>
+        <button id="btn-register-submit" class="primary-btn" type="submit">Kirim kode verifikasi</button>
       </form>
       <button id="btn-back-login" class="demo-link" type="button">Sudah punya akun? Masuk</button>
     </div>

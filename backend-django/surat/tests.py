@@ -1,4 +1,5 @@
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.template.loader import render_to_string
 from unittest.mock import patch, MagicMock
 from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models import User, Faculty, Department, Lecturer, Student
@@ -23,7 +24,7 @@ class SuratArchitecturalFixesTestCase(TestCase):
         self.user_lec = User.objects.create(
             id="u-lec-test",
             nama="Dr. Budi Santoso, M.Kom.",
-            nip_nim="198001012005011001",
+            nip_nim="198001012005019999",
             role="LECTURER",
             password="password123",
         )
@@ -295,6 +296,39 @@ class SuratArchitecturalFixesTestCase(TestCase):
         self.assertIn("tanggal_surat", context)
         self.assertEqual(context["nomor_surat"], "B/101/FT/2026")
 
+    def test_pdf_templates_render_real_uin_signer_and_academic_fields(self):
+        context = SuratExecutionTools().build_pdf_template_context(
+            self.surat_req,
+            nomor_surat="ASURA-TEST/1",
+            qr_code_url="https://asura.test/verify/1",
+            signer=self.lecturer,
+        )
+        context.update({"semester_aktif": 5, "tahun_akademik": "2031/2032"})
+
+        for template_path in ("kerangka-surat/base_surat.html", "surat/sr.mag.html"):
+            with self.subTest(template=template_path):
+                rendered = render_to_string(template_path, context)
+                self.assertIn("UNIVERSITAS ISLAM NEGERI SUNAN KALIJAGA", rendered)
+                self.assertIn("Surat Permohonan Izin Magang", rendered)
+                self.assertIn(self.user_lec.nama, rendered)
+                self.assertIn(self.user_lec.nip_nim, rendered)
+                self.assertIn("Informatika", rendered)
+                self.assertIn("2031/2032", rendered)
+                self.assertNotIn("Dr. Joel Evans", rendered)
+                self.assertNotIn("Universitas Indonesia Emas", rendered)
+                self.assertNotIn("198001012005011001", rendered)
+
+    def test_student_pdf_context_fails_when_faculty_has_no_official_signer(self):
+        self.fakultas.dekan = None
+        self.fakultas.save(update_fields=["dekan"])
+
+        with self.assertRaisesRegex(ValueError, "Penandatangan resmi belum dikonfigurasi"):
+            SuratExecutionTools().build_pdf_template_context(
+                self.surat_req,
+                nomor_surat="ASURA-TEST/2",
+                qr_code_url="https://asura.test/verify/2",
+            )
+
 
 class ChatSessionContractAndPersistenceTestCase(TestCase):
     """
@@ -312,6 +346,7 @@ class ChatSessionContractAndPersistenceTestCase(TestCase):
             nip_nim="INF24001",
             role="STUDENT",
             password="password123",
+            google_sub="google-contract-test",
         )
         self.user.is_authenticated = True
         self.surat_type = SuratType.objects.create(
@@ -478,6 +513,7 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
             nip_nim="INF24001",
             role="STUDENT",
             password="password123",
+            google_sub="google-flow-test",
         )
         self.user.is_authenticated = True
 
@@ -916,7 +952,11 @@ class DefectFixesVerificationTestCase(TestCase):
         req_simag = SuratRequest.objects.create(
             student=self.student_owner,
             kode_surat=self.type_simag,
-            payload_data={},
+            payload_data={
+                "_signer_nama": "Untrusted User Name",
+                "_signer_nip": "UNTRUSTED-NIP",
+                "_signer_jabatan": "Untrusted Position",
+            },
             status=SuratStatus.APPROVED,
         )
         req_skmk = SuratRequest.objects.create(
@@ -927,6 +967,8 @@ class DefectFixesVerificationTestCase(TestCase):
         )
 
         self.assertEqual(_resolve_signer(req_simag)[1], self.user_kaprodi.nip_nim)
+        self.assertEqual(_resolve_signer(req_simag)[0], self.user_kaprodi.nama)
+        self.assertNotEqual(_resolve_signer(req_simag)[0], "Untrusted User Name")
         self.assertEqual(_resolve_signer(req_skmk)[1], self.user_dekan.nip_nim)
 
         tools = SuratExecutionTools()
@@ -991,16 +1033,22 @@ class V2DirectAutoIssuanceTestCase(TestCase):
         self.user_mhs = User.objects.create(
             id="u-v2-mhs",
             nama="Bintang Mahasiswa",
+            email="bintang-v2@student.uin-suka.ac.id",
             nip_nim="210003001",
             role="STUDENT",
             password="pass",
+            google_sub="google-v2-mhs",
+            student_email_verified=True,
         )
         self.user_other_mhs = User.objects.create(
             id="u-v2-other-mhs",
             nama="Citra Mahasiswa SI",
+            email="citra-v2@student.uin-suka.ac.id",
             nip_nim="210003002",
             role="STUDENT",
             password="pass",
+            google_sub="google-v2-other-mhs",
+            student_email_verified=True,
         )
 
         self.fak_ft = Faculty.objects.create(id="FT-V2", nama_fakultas="Fakultas Teknik")
@@ -1056,6 +1104,35 @@ class V2DirectAutoIssuanceTestCase(TestCase):
             tahun_akademik="2026/2027",
             tahun_masuk=2023,
         )
+
+        from decimal import Decimal
+        from accounts.student_status import StudentStatus
+
+        def fake_status_provider(*, google_sub, email):
+            profile = Student.objects.get(user__google_sub=google_sub)
+            return StudentStatus(
+                verified=True,
+                nim=profile.nim,
+                nama=profile.user.nama,
+                status_akademik=profile.status_akademik,
+                semester_aktif=profile.semester_aktif,
+                total_sks=profile.total_sks,
+                total_sks_lulus=profile.total_sks_lulus,
+                tahun_akademik=profile.tahun_akademik,
+                tahun_masuk=profile.tahun_masuk,
+                status_pembayaran_ukt=profile.status_pembayaran_ukt,
+                ipk_kumulatif=Decimal(profile.ipk_kumulatif),
+                catatan_pelanggaran_etik=profile.catatan_pelanggaran_etik,
+                status_disiplin_kampus=profile.status_disiplin_kampus,
+                status_beasiswa_aktif=profile.status_beasiswa_aktif,
+                nama_beasiswa_aktif=profile.nama_beasiswa_aktif,
+                prodi=profile.prodi.nama_prodi,
+                fakultas=profile.fakultas.nama_fakultas,
+            )
+
+        provider_patch = patch("surat.views.resolve_student_status", side_effect=fake_status_provider)
+        provider_patch.start()
+        self.addCleanup(provider_patch.stop)
 
         from surat.services.campus_catalog import ensure_campus_surat_types
         ensure_campus_surat_types()
@@ -1515,139 +1592,21 @@ class V2AiDraftCalibrationAndLecturerLetterTestCase(TestCase):
         self.assertFalse(any("Ketua Program Studi Informatika" in r for r in rules_after))
         self.assertEqual(SuratDraftingAgent._load_lecturer_exemplar("SI-MAG"), "")
 
-    @patch("surat.views_extra.send_surat_via_gmail_admin", return_value={"status": "SUCCESS", "message": "Sent"})
-    @patch("surat.views_extra.generate_and_save_official_pdf", return_value="/tmp/lecturer_auto.pdf")
-    @patch("surat.services.pdf_generator_safe.generate_and_save_official_pdf", return_value="/tmp/lecturer_auto.pdf")
-    def test_lecturer_can_create_official_and_custom_letters_end_to_end(self, _mock_pdf, _mock_pdf_extra, _mock_email):
-        # 1. Init chat as lecturer
+    def test_lecturer_cannot_create_campus_letters(self):
         self.client.force_authenticate(user=self.user_kaprodi)
-        res_init = self.client.post(
-            "/api/surat/chat/init/",
-            {"title": "Permohonan Surat Tugas Dosen"},
+
+        response = self.client.post(
+            "/api/surat/request/",
+            {
+                "kode_surat": "SI-MAG",
+                "user_prompt_context": "Surat kampus",
+                "payload_data": {"instansi_tujuan": "BRIN Jakarta"},
+            },
             format="json",
         )
-        self.assertEqual(res_init.status_code, 201)
-        thread_id = res_init.data["thread_id"]
 
-        payload = {
-            "instansi_tujuan": "BRIN Jakarta",
-            "posisi_magang": "Peneliti Tamu",
-            "tanggal_mulai": "2026-07-01",
-            "tanggal_selesai": "2026-07-15",
-        }
-        mock_output = MagicMock()
-        mock_output.to_payload_dict.return_value = payload
-        mock_output.ai_original_draft = "Surat pengantar resmi dosen Kaprodi Informatika ke BRIN Jakarta."
-        mock_output.evaluation.self_critique_score = 9
-        mock_output.evaluation.revision_notes = []
-        mock_output.evaluation.has_missing_info = False
-
-        mock_agent = MagicMock()
-        mock_agent.draft_letter.return_value = mock_output
-        mock_agent.draft_letter_with_reflection.return_value = mock_output
-        mock_agent.get_required_fields_for_kode.return_value = self.type_simag.required_payload_fields
-
-        def _sync_thread(target, kwargs=None, daemon=None):
-            m = MagicMock()
-            m.start.side_effect = lambda: target(**(kwargs or {}))
-            return m
-
-        # 2. Create official letter as lecturer (student=None, requester_lecturer=self.lec_kaprodi)
-        with self.captureOnCommitCallbacks(execute=True), patch(
-            "surat.views.threading.Thread", side_effect=_sync_thread
-        ), patch("surat.views.SuratRequestCreateAPIView.get_drafting_agent", return_value=mock_agent):
-            res_req = self.client.post(
-                "/api/surat/request/",
-                {
-                    "kode_surat": "SI-MAG",
-                    "user_prompt_context": "Mohon surat kunjungan riset ke BRIN Jakarta",
-                    "payload_data": payload,
-                    "thread_id": thread_id,
-                },
-                format="json",
-            )
-
-        self.assertEqual(res_req.status_code, 202)
-        req_id = res_req.data["request_id"]
-        lecturer_req = SuratRequest.objects.get(pk=req_id)
-        self.assertIsNone(lecturer_req.student)
-        self.assertEqual(lecturer_req.requester_lecturer_id, self.lec_kaprodi.id)
-        self.assertEqual(lecturer_req.status, SuratStatus.APPROVED)
-        self.assertTrue(bool(lecturer_req.nomor_surat_resmi))
-        self.assertEqual(SuratApproval.objects.filter(surat_request=lecturer_req).count(), 0)
-
-        # Detail & lifecycle endpoints for author lecturer
-        res_detail = self.client.get(f"/api/surat/requests/{req_id}/")
-        self.assertEqual(res_detail.status_code, 200)
-        self.assertEqual(res_detail.data["requester_role"], "LECTURER")
-        self.assertEqual(res_detail.data["nama_mahasiswa"], self.user_kaprodi.nama)
-
-        import tempfile
-        import os
-        fd, tmp_pdf_path = tempfile.mkstemp(suffix=".pdf")
-        with os.fdopen(fd, "wb") as fp:
-            fp.write(b"%PDF-1.4\n%mock\n")
-        try:
-            with patch("surat.views_extra._ensure_pdf_on_disk", return_value=tmp_pdf_path):
-                res_preview = self.client.get(f"/api/surat/requests/{req_id}/preview-pdf/")
-                self.assertEqual(res_preview.status_code, 200)
-                self.assertEqual(res_preview["Content-Type"], "application/pdf")
-        finally:
-            if os.path.exists(tmp_pdf_path):
-                os.remove(tmp_pdf_path)
-        res_print = self.client.post(f"/api/surat/requests/{req_id}/mark-printed/", {}, format="json")
-        self.assertEqual(res_print.status_code, 200)
-
-        res_email = self.client.post(
-            f"/api/surat/requests/{req_id}/deliver-email/",
-            {"recipient_email": "kaprodi.cal@example.ac.id"},
-            format="json",
-        )
-        self.assertEqual(res_email.status_code, 200)
-
-        from surat.models import TteSignature
-        tte_sig = TteSignature.objects.get(surat_request=lecturer_req)
-        res_verify = self.client.get(f"/api/surat/verify/{tte_sig.token}/")
-        self.assertEqual(res_verify.status_code, 200)
-        self.assertEqual(res_verify.data["status"], "VALID")
-        self.assertEqual(res_verify.data["mahasiswa"]["requester_role"], "LECTURER")
-
-        with self.captureOnCommitCallbacks(execute=True), patch(
-            "surat.views.threading.Thread", side_effect=_sync_thread
-        ), patch("surat.views.SuratRequestRedraftAPIView.get_drafting_agent", return_value=mock_agent):
-            res_redraft = self.client.post(
-                f"/api/surat/requests/{req_id}/re-draft/",
-                {"additional_prompt_context": "Tambahkan periode riset bulan Juli 2026."},
-                format="json",
-            )
-        self.assertEqual(res_redraft.status_code, 202)
-
-        # 3. Private CUSTOM letter created by lecturer remains hidden from other lecturers (Dekan), visible in ?mine=1
-        with patch("surat.views.threading.Thread", side_effect=_sync_thread), patch(
-            "surat.views.SuratRequestCreateAPIView.get_drafting_agent", return_value=mock_agent
-        ):
-            res_custom = self.client.post(
-                "/api/surat/request/",
-                {
-                    "kode_surat": "CUSTOM-UMUM",
-                    "user_prompt_context": "Surat pribadi catatan seminar pribadi dosen",
-                    "payload_data": {"judul_surat": "SURAT PRIBADI DOSEN", "isi_surat": "Keperluan pribadi."},
-                },
-                format="json",
-            )
-        self.assertEqual(res_custom.status_code, 202)
-        custom_id = res_custom.data["request_id"]
-
-        res_mine = self.client.get("/api/surat/requests/", {"mine": 1})
-        self.assertEqual(res_mine.status_code, 200)
-        self.assertIn(custom_id, [row["id"] for row in res_mine.data])
-
-        # Dekan cannot see Kaprodi's private CUSTOM letter in monitoring list, detail (404), or preview-pdf (403)
-        self.client.force_authenticate(user=self.user_dekan)
-        res_dekan_list = self.client.get("/api/surat/requests/")
-        self.assertNotIn(custom_id, [row["id"] for row in res_dekan_list.data])
-        self.assertEqual(self.client.get(f"/api/surat/requests/{custom_id}/").status_code, 404)
-        self.assertEqual(self.client.get(f"/api/surat/requests/{custom_id}/preview-pdf/").status_code, 403)
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(SuratRequest.objects.exists())
 
 
 class NumberingProviderTestCase(TestCase):
@@ -1720,8 +1679,36 @@ class NumberingProviderTestCase(TestCase):
 
         self.surat_req.refresh_from_db()
         self.assertIn("/SI-MAG/FST-NUM/", res.nomor_surat_resmi)
-        self.assertEqual(self.surat_req.nomor_surat_source, "LOCAL")
+        self.assertEqual(self.surat_req.nomor_surat_source, "ASURA_LOCAL")
         self.assertIsNone(self.surat_req.external_number_ref_id)
+
+    def test_asura_counter_reuses_unique_scope_and_increments_sequence(self):
+        from django.test import override_settings
+        from surat.services.number_service import generate_surat_number_with_meta
+        from surat.models import SuratNumberCounter
+
+        with override_settings(SURAT_NUMBER_PROVIDER="local"):
+            first = generate_surat_number_with_meta(
+                self.surat_type,
+                fakultas=self.fakultas,
+                prodi=self.prodi,
+            )
+            second = generate_surat_number_with_meta(
+                self.surat_type,
+                fakultas=self.fakultas,
+                prodi=self.prodi,
+            )
+
+        self.assertTrue(first.nomor_surat_resmi.startswith("001/SI-MAG/FST-NUM/"))
+        self.assertTrue(second.nomor_surat_resmi.startswith("002/SI-MAG/FST-NUM/"))
+        self.assertEqual(first.source, "ASURA_LOCAL")
+        self.assertEqual(second.source, "ASURA_LOCAL")
+        counter = SuratNumberCounter.objects.get(
+            kode_surat=self.surat_type,
+            fakultas_scope=self.fakultas.id,
+            prodi_scope=self.prodi.id,
+        )
+        self.assertEqual(counter.last_number, 2)
 
     def test_academic_api_provider_success_maps_headers_payload_and_ref_id(self):
         from django.test import override_settings
@@ -1768,7 +1755,7 @@ class NumberingProviderTestCase(TestCase):
         self.assertEqual(self.surat_req.nomor_surat_source, "ACADEMIC_API")
         self.assertEqual(self.surat_req.external_number_ref_id, "EXT-REF-402")
 
-    def test_academic_api_down_falls_back_to_local_and_logs_audit(self):
+    def test_academic_api_down_falls_back_only_when_explicitly_enabled(self):
         import requests as req_lib
         from django.test import override_settings
 
@@ -1867,5 +1854,164 @@ class CatalogValidatorAlignmentTestCase(TestCase):
         # Surat pribadi CUSTOM tidak terblokir oleh status cuti/belum lunas UKT
         student_cuti_unpaid = dict(student_aktif, status_akademik="CUTI", status_pembayaran_ukt="BELUM_LUNAS")
         run_validators("CUSTOM-UMUM", student_cuti_unpaid, {})
+
+
+class GoogleStudentDocumentAccessTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        self.client = APIClient()
+        self.faculty = Faculty.objects.create(id="F-GOOGLE", nama_fakultas="Faculty")
+        self.department = Department.objects.create(
+            id="P-GOOGLE",
+            fakultas=self.faculty,
+            nama_prodi="Program",
+        )
+        self.student_user = User.objects.create(
+            id="google-student",
+            nama="Student",
+            password="!",
+            nip_nim="NIM-GOOGLE",
+            role="STUDENT",
+            email="student@example.com",
+            google_sub="google-sub-student",
+            student_email_verified=True,
+        )
+        self.student = Student.objects.create(
+            nim="NIM-GOOGLE",
+            user=self.student_user,
+            fakultas=self.faculty,
+            prodi=self.department,
+            semester_aktif=8,
+            tahun_akademik="2026/2027",
+            tahun_masuk=2022,
+            status_akademik="AKTIF",
+            status_pembayaran_ukt="LUNAS",
+            total_sks_lulus=140,
+        )
+        self.general_user = User.objects.create(
+            id="google-general",
+            nama="General User",
+            password="!",
+            nip_nim="GOOGLE-GENERAL",
+            role="GENERAL",
+            email="general@example.com",
+            google_sub="google-sub-general",
+        )
+        from surat.services.campus_catalog import ensure_campus_surat_types
+
+        ensure_campus_surat_types()
+
+    def make_status(self, **overrides):
+        from decimal import Decimal
+        from accounts.student_status import StudentStatus
+
+        values = {
+            "verified": True,
+            "nim": self.student.nim,
+            "nama": "Student",
+            "status_akademik": "AKTIF",
+            "semester_aktif": 8,
+            "total_sks": 140,
+            "total_sks_lulus": 140,
+            "tahun_akademik": "2026/2027",
+            "tahun_masuk": 2022,
+            "status_pembayaran_ukt": "LUNAS",
+            "ipk_kumulatif": Decimal("3.50"),
+            "catatan_pelanggaran_etik": False,
+            "status_disiplin_kampus": True,
+            "status_beasiswa_aktif": False,
+            "prodi": "Program",
+            "fakultas": "Faculty",
+        }
+        values.update(overrides)
+        return StudentStatus(**values)
+
+    def submit(self, user, code):
+        self.client.force_authenticate(user=user)
+        return self.client.post(
+            "/api/surat/request/",
+            {
+                "kode_surat": code,
+                "user_prompt_context": "Permohonan pengujian.",
+                "payload_data": {
+                    "keperluan_surat": "Keperluan pengujian",
+                    "instansi_tujuan": "Instansi pengujian",
+                    "posisi_magang": "Peserta",
+                    "tanggal_mulai": "2026-06-01",
+                    "tanggal_selesai": "2026-08-31",
+                },
+            },
+            format="json",
+        )
+
+    def test_general_user_cannot_create_campus_request_even_via_api(self):
+        response = self.submit(self.general_user, "SK-MK")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(SuratRequest.objects.exists())
+
+    @patch("surat.services.pdf_generator_safe.generate_and_save_official_pdf", return_value="/tmp/personal.pdf")
+    @patch("surat.services.custom_letter_ai.generate_custom_letter_body", return_value="Surat pribadi untuk pengujian.")
+    @patch("surat.views.threading.Thread.start")
+    def test_general_user_can_create_custom_request(self, _thread_start, _letter_body, _pdf):
+        response = self.submit(self.general_user, "CUSTOM-UMUM")
+
+        self.assertEqual(response.status_code, 202)
+        request = SuratRequest.objects.get(pk=response.data["request_id"])
+        self.assertEqual(request.account_user_id, self.general_user.pk)
+        self.assertEqual(request.requester_role, "GENERAL")
+
+    @patch("surat.views.resolve_student_status")
+    def test_leave_of_absence_is_rejected_for_active_enrollment_letter(self, resolve_status):
+        resolve_status.return_value = self.make_status(status_akademik="CUTI")
+
+        response = self.submit(self.student_user, "SK-MK")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("bukan Aktif", response.data["message"])
+        self.assertFalse(SuratRequest.objects.exists())
+
+    @patch("surat.views.resolve_student_status")
+    def test_internship_letter_is_rejected_before_semester_five(self, resolve_status):
+        resolve_status.return_value = self.make_status(semester_aktif=4, total_sks=80, total_sks_lulus=60)
+
+        response = self.submit(self.student_user, "SI-MAG")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(SuratRequest.objects.exists())
+
+    @override_settings(STUDENT_STATUS_PROVIDER="")
+    def test_student_profile_without_authoritative_provider_is_denied(self):
+        response = self.submit(self.student_user, "SK-MK")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Validasi akademik belum tersedia", response.data["message"])
+        self.assertFalse(SuratRequest.objects.exists())
+
+    @patch("surat.views.resolve_student_status")
+    def test_mismatched_program_profile_is_rejected(self, resolve_status):
+        resolve_status.return_value = self.make_status(prodi="Unmatched Program")
+
+        response = self.submit(self.student_user, "SK-MK")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(SuratRequest.objects.exists())
+
+    @patch("surat.views.resolve_student_status", side_effect=Exception("provider offline"))
+    def test_provider_failure_fails_closed(self, _resolve_status):
+        response = self.submit(self.student_user, "SK-MK")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(SuratRequest.objects.exists())
+
+    def test_general_user_type_list_contains_custom_letters_only(self):
+        self.client.force_authenticate(user=self.general_user)
+
+        response = self.client.get("/api/surat/types/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data)
+        self.assertTrue(all(item["kode_surat"].startswith("CUSTOM") for item in response.data))
 
 

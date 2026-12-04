@@ -3,8 +3,15 @@ import re
 import base64
 import logging
 import requests
+from email.utils import formataddr, parseaddr
 from django.conf import settings
 logger = logging.getLogger(__name__)
+SENDER_DISPLAY_NAME = "Auto Surat Reasoning Agent Asura"
+
+
+def _named_sender(value: str) -> tuple[str, str]:
+    _, email_address = parseaddr(value or "")
+    return SENDER_DISPLAY_NAME, email_address or value
 def _resolve_local_pdf_file(pdf_path: str):
     if not pdf_path:
         return None
@@ -48,7 +55,8 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
     # 1. Coba Resend jika RESEND_API_KEY tersedia
     resend_key = _load_env_var("RESEND_API_KEY")
     if resend_key:
-        from_email = _load_env_var("RESEND_FROM_EMAIL", "ASURA Kampus <onboarding@resend.dev>")
+        configured_sender = _load_env_var("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+        from_email = formataddr(_named_sender(configured_sender))
         payload = {
             "from": from_email,
             "to": [recipient_email],
@@ -73,7 +81,7 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
         sender_email = _load_env_var("DEFAULT_FROM_EMAIL", "bintangwp123@gmail.com")
         html_body = (body_message or "").replace("\n", "<br>")
         brevo_payload = {
-            "sender": {"name": "ASURA Persuratan Kampus", "email": sender_email},
+            "sender": {"name": SENDER_DISPLAY_NAME, "email": parseaddr(sender_email)[1] or sender_email},
             "to": [{"email": recipient_email}],
             "subject": subject,
             "htmlContent": f"<div style='font-family:sans-serif;line-height:1.6'>{html_body}</div>",
@@ -103,7 +111,13 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
             password=smtp_pass,
             use_tls=True,
         )
-        msg = EmailMessage(subject=subject, body=body_message, from_email=smtp_user, to=[recipient_email], connection=conn)
+        msg = EmailMessage(
+            subject=subject,
+            body=body_message,
+            from_email=formataddr(_named_sender(smtp_user)),
+            to=[recipient_email],
+            connection=conn,
+        )
         if local_pdf and os.path.exists(local_pdf):
             msg.attach_file(local_pdf)
         msg.send(fail_silently=False)

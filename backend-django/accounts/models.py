@@ -1,17 +1,33 @@
 from django.db import models
+from django.utils import timezone
 
 
 class User(models.Model):
+    class AccountOrigin(models.TextChoices):
+        UNKNOWN = "UNKNOWN", "Unknown"
+        APP_REGISTRATION = "APP_REGISTRATION", "Created through ASURA"
+        ADMIN_CREATED = "ADMIN_CREATED", "Created by an ASURA administrator"
+        SEED_IMPORT = "SEED_IMPORT", "Seed/demo import"
+
     id = models.CharField(max_length=100, primary_key=True)
     nama = models.CharField(max_length=255)
     password = models.CharField(max_length=255)
-    nip_nim = models.CharField(max_length=50, unique=True)
+    nip_nim = models.CharField(max_length=50, unique=True, null=True, blank=True)
     role = models.CharField(max_length=20)  # STUDENT / LECTURER / ADMIN
     email = models.EmailField(blank=True, default="")
+    phone = models.CharField(max_length=32, unique=True, null=True, blank=True)
+    student_email_verified = models.BooleanField(default=False)
+    account_origin = models.CharField(
+        max_length=24,
+        choices=AccountOrigin.choices,
+        default=AccountOrigin.UNKNOWN,
+    )
+    is_active = models.BooleanField(default=True)
+    google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     is_authenticated = True
     is_anonymous = False
-    is_active = True
 
     class Meta:
         db_table = 'users'
@@ -101,7 +117,7 @@ class Student(models.Model):
 class StudentCourse(models.Model):
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='courses_taken')
     course = models.ForeignKey(Course, on_delete=models.CASCADE)
-    lecturer = models.ForeignKey(Lecturer, on_delete=models.CASCADE)
+    lecturer = models.ForeignKey(Lecturer, on_delete=models.SET_NULL, null=True, blank=True)
     semester_taken = models.IntegerField()
     tahun_akademik = models.CharField(max_length=20)
     status_krs = models.CharField(max_length=20, default="AMBIL")
@@ -109,3 +125,28 @@ class StudentCourse(models.Model):
 
     class Meta:
         db_table = 'student_courses'
+
+
+class AdminAuditEvent(models.Model):
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="admin_audit_events",
+    )
+    target_type = models.CharField(max_length=50)
+    target_id = models.CharField(max_length=100)
+    action = models.CharField(max_length=50)
+    reason = models.CharField(max_length=500, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = "admin_audit_events"
+        indexes = [
+            models.Index(
+                fields=["-created_at", "action"],
+                name="admin_audit_time_action_idx",
+            )
+        ]

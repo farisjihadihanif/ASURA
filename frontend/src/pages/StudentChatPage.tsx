@@ -43,6 +43,9 @@ const SUBMIT_TRIGGER_PHRASES = new Set([
 ]);
 export const StudentChatPage: React.FC = () => {
   const { user, logout } = useAuth();
+  const canRequestCampusDocs = Boolean(
+    user?.role === 'STUDENT' && user.campus_documents_enabled
+  );
   const { threadId } = useParams<{ threadId?: string }>();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -61,6 +64,7 @@ export const StudentChatPage: React.FC = () => {
   const [attachments, setAttachments] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [persistentError, setPersistentError] = useState('');
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -168,14 +172,7 @@ export const StudentChatPage: React.FC = () => {
       });
       await Promise.all([loadThreadDetail(activeThreadId), loadSidebarData()]);
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-sub-${Date.now()}`,
-          sender: 'assistant',
-          text: extractErrorMessage(err, 'Gagal memproses dan menerbitkan surat.'),
-        },
-      ]);
+      setPersistentError(extractErrorMessage(err, 'Gagal memproses dan menerbitkan surat.'));
     } finally {
       setSubmittingRequest(false);
     }
@@ -216,14 +213,7 @@ export const StudentChatPage: React.FC = () => {
       await suratService.sendChatMessage(targetThreadId, textToSend, currentFiles);
       await Promise.all([loadThreadDetail(targetThreadId), loadSidebarData()]);
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          sender: 'assistant',
-          text: extractErrorMessage(err, 'Maaf, pesan gagal diproses oleh ASURA.'),
-        },
-      ]);
+      setPersistentError(extractErrorMessage(err, 'Maaf, pesan gagal diproses oleh ASURA.'));
     } finally {
       setSending(false);
     }
@@ -329,6 +319,12 @@ export const StudentChatPage: React.FC = () => {
             <NotificationBell onSelectNotification={(n) => void handleNotificationSelect(n)} />
           </div>
         </header>
+        <aside
+          role="note"
+          className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs leading-relaxed text-amber-950 sm:px-6"
+        >
+          <strong>Privasi surat non-kampus:</strong> penggunaan surat pribadi/non-kampus tidak disarankan karena data yang disimpan dapat diakses oleh administrasi universitas.
+        </aside>
         <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 ? (
@@ -341,18 +337,24 @@ export const StudentChatPage: React.FC = () => {
                     Halo, {user.nama.split(' ')[0]}
                   </h3>
                   <p className="text-xs text-[#857870] mt-1.5 max-w-md mx-auto leading-relaxed">
-                    Ceritakan surat akademik yang kamu butuhkan. ASURA akan mengumpulkan detail,
-                    menyiapkan draf, dan langsung menerbitkan surat kampus secara otomatis tanpa antrean persetujuan dosen.
-                    Surat custom (pribadi) juga langsung jadi tanpa kop pejabat. Setelah terbit, kamu siap mengunduh PDF,
-                    mengirim ke email, atau mencetak ke printer.
+                    {canRequestCampusDocs
+                      ? 'Ceritakan surat kampus yang kamu butuhkan. ASURA akan mengumpulkan detail, memeriksa status akademik terkini, dan memproses permohonan sesuai alur persetujuan yang berlaku.'
+                      : 'Ceritakan surat yang ingin dibuat.'}
+                    {' '}Setelah terbit, kamu bisa mengunduh PDF, mengirimnya ke email, atau mencetaknya.
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2 pt-2">
-                  {[
-                    'Saya ingin membuat Surat Keterangan Masih Kuliah (SK-MK).',
-                    'Saya butuh Surat Permohonan Izin Magang (SI-MAG) ke PT Telkom Indonesia.',
-                    'Tolong buatkan Surat Rekomendasi Beasiswa Djarum.',
-                  ].map((sample) => (
+                  {(canRequestCampusDocs
+                    ? [
+                        'Saya ingin membuat Surat Keterangan Masih Kuliah (SK-MK).',
+                        'Saya butuh Surat Permohonan Izin Magang (SI-MAG) ke PT Telkom Indonesia.',
+                        'Tolong buatkan Surat Rekomendasi Beasiswa Djarum.',
+                      ]
+                    : [
+                        'Buatkan surat pribadi untuk mengajukan izin kepada dosen.',
+                        'Saya ingin membuat surat umum untuk keperluan pribadi.',
+                      ]
+                  ).map((sample) => (
                     <button
                       key={sample}
                       type="button"
@@ -457,6 +459,19 @@ export const StudentChatPage: React.FC = () => {
         </div>
         <div className="px-4 sm:px-8 pt-2 pb-4 bg-[#fffdfa] shrink-0">
           <div className="max-w-3xl mx-auto">
+            {persistentError && (
+              <div role="alert" aria-live="assertive" className="mb-3 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs leading-relaxed text-rose-800">
+                <p className="min-w-0 flex-1 break-words">{persistentError}</p>
+                <button
+                  type="button"
+                  onClick={() => setPersistentError('')}
+                  className="shrink-0 font-bold underline"
+                  aria-label="Tutup pesan kesalahan"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
                 {attachments.map((file, idx) => (
@@ -532,8 +547,7 @@ export const StudentChatPage: React.FC = () => {
               </button>
             </form>
             <p className="text-center text-[10px] text-[#857870] mt-2">
-              ASURA mengumpulkan detail, menyusun draf dengan AI, dan menerbitkan surat otomatis
-              untuk diunduh PDF, dikirim email, atau dicetak.
+              ASURA menyusun draf dengan AI. Surat kampus mengikuti persetujuan dan verifikasi status akademik yang berlaku.
             </p>
           </div>
         </div>

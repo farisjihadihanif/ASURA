@@ -21,13 +21,13 @@ class NumberingResult:
     """Hasil penerbitan nomor surat resmi beserta metadata asalnya."""
 
     nomor_surat_resmi: str
-    source: str = "LOCAL"  # LOCAL | ACADEMIC_API | LOCAL_FALLBACK
+    source: str = "ASURA_LOCAL"  # ASURA_LOCAL | ACADEMIC_API | LOCAL_FALLBACK
     external_ref_id: Optional[str] = None
     fallback_reason: Optional[str] = None
 
 
 class LocalNumberingProvider:
-    """Generator nomor surat atomik berbasis tabel counter lokal `SuratNumberCounter`."""
+    """Generator nomor surat ASURA berbasis counter database yang unik per periode dan lingkup."""
 
     def generate(
         self,
@@ -39,24 +39,30 @@ class LocalNumberingProvider:
         now = timezone.now()
         year = now.year
         month = now.month
+        faculty_scope = str(getattr(fakultas, "id", None) or "")
+        prodi_scope = str(getattr(prodi, "id", None) or "")
 
         with transaction.atomic():
             counter, _created = SuratNumberCounter.objects.select_for_update().get_or_create(
                 kode_surat=kode_surat,
-                fakultas=fakultas,
-                prodi=prodi,
+                fakultas_scope=faculty_scope,
+                prodi_scope=prodi_scope,
                 tahun=year,
                 bulan=month,
-                defaults={"last_number": 0},
+                defaults={
+                    "fakultas": fakultas,
+                    "prodi": prodi,
+                    "last_number": 0,
+                },
             )
             counter.last_number += 1
-            counter.save()
+            counter.save(update_fields=["last_number"])
 
             seq_str = str(counter.last_number).zfill(3)
             kode_str = getattr(kode_surat, "kode_surat", None) or str(kode_surat)
             fakultas_code = getattr(fakultas, "id", None) or "UNIV"
             nomor_resmi = f"{seq_str}/{kode_str}/{fakultas_code}/{month}/{year}"
-            return NumberingResult(nomor_surat_resmi=nomor_resmi, source="LOCAL")
+            return NumberingResult(nomor_surat_resmi=nomor_resmi, source="ASURA_LOCAL")
 
 
 class AcademicApiNumberingProvider:
@@ -196,9 +202,9 @@ def resolve_official_surat_number(
 ) -> NumberingResult:
     """
     Memilih provider penomoran berdasarkan `settings.SURAT_NUMBER_PROVIDER`:
-    - `local` (default): memakai `LocalNumberingProvider` (`SuratNumberCounter`).
-    - `academic_api`: memanggil `AcademicApiNumberingProvider`; bila gagal/down dan
-      `ACADEMIC_NUMBER_FALLBACK_TO_LOCAL=True` (default), otomatis fallback ke counter lokal.
+    - `local` (default): memakai counter ASURA (`SuratNumberCounter`).
+    - `academic_api`: memanggil `AcademicApiNumberingProvider`; fallback lokal hanya
+      dilakukan jika `ACADEMIC_NUMBER_FALLBACK_TO_LOCAL=True` diaktifkan secara eksplisit.
     """
     provider_mode = str(getattr(settings, "SURAT_NUMBER_PROVIDER", "local") or "local").strip().lower()
     local_provider = LocalNumberingProvider()
