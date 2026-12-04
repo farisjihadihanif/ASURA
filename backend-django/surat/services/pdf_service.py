@@ -148,33 +148,40 @@ def render_and_upload_pdf(template_path, context_data):
         except Exception as store_err:
             logger.warning("Gagal menyimpan salinan PDF lokal: %s", store_err)
 
-        secure_url = None
-        # Unggah ke Cloudinary dengan graceful fallback
-        try:
-            upload_result = cloudinary.uploader.upload(
-                pdf_temp_path,
-                resource_type="image",
-                type="upload",
-                access_mode="public",
-                folder="autosurat_output",
-                public_id=f"surat_{nomor_surat_clean}",
-                format="pdf",
-                overwrite=True,
-            )
-            raw_url = upload_result.get("secure_url")
-            if raw_url:
-                secure_url = str(raw_url)
-                if "/upload/fl_attachment/" in secure_url:
-                    secure_url = secure_url.replace("/upload/fl_attachment/", "/upload/")
-        except Exception as cloud_err:
-            logger.warning("Unggahan Cloudinary mengalami kendala (%s), menggunakan gateway lokal.", cloud_err)
+        secure_url = (
+            f"/surat/requests/{surat_id}/preview-pdf/"
+            if surat_id
+            else f"/media/generated_pdf/surat_{nomor_surat_clean}.pdf"
+        )
 
-        # Jika Cloudinary gagal atau tidak menghasilkan URL, gunakan URL gateway lokal
-        if not secure_url:
-            if surat_id:
-                secure_url = f"/surat/requests/{surat_id}/preview-pdf/"
-            else:
-                secure_url = f"/media/generated_pdf/surat_{nomor_surat_clean}.pdf"
+        local_copy = os.path.join(settings.BASE_DIR, "media", "generated_pdf", f"surat_{nomor_surat_clean}.pdf")
+        if (
+            getattr(settings, "CLOUDINARY_CLOUD_NAME", "")
+            and getattr(settings, "CLOUDINARY_API_KEY", "")
+            and os.path.exists(local_copy)
+        ):
+            import threading
+
+            def _bg_upload(path_on_disk: str, pub_id: str) -> None:
+                try:
+                    cloudinary.uploader.upload(
+                        path_on_disk,
+                        resource_type="image",
+                        type="upload",
+                        access_mode="public",
+                        folder="autosurat_output",
+                        public_id=pub_id,
+                        format="pdf",
+                        overwrite=True,
+                    )
+                except Exception as cloud_err:
+                    logger.debug("Background Cloudinary upload skipped: %s", cloud_err)
+
+            threading.Thread(
+                target=_bg_upload,
+                args=(local_copy, f"surat_{nomor_surat_clean}"),
+                daemon=True,
+            ).start()
 
     except Exception as e:
         logger.error("Kendala render PDF: %s", e)

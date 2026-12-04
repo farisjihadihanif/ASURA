@@ -11,6 +11,7 @@ class User(models.Model):
 
     id = models.CharField(max_length=100, primary_key=True)
     nama = models.CharField(max_length=255)
+    username = models.CharField(max_length=100, unique=True, null=True, blank=True)
     password = models.CharField(max_length=255)
     nip_nim = models.CharField(max_length=50, unique=True, null=True, blank=True)
     role = models.CharField(max_length=20)  # STUDENT / LECTURER / ADMIN
@@ -24,6 +25,7 @@ class User(models.Model):
     )
     is_active = models.BooleanField(default=True)
     google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    avatar_url = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     is_authenticated = True

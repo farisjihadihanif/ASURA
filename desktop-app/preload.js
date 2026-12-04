@@ -25,6 +25,11 @@ contextBridge.exposeInMainWorld('asuraAPI', {
       ipcRenderer.on('auth:google-error', listener);
       return () => ipcRenderer.removeListener('auth:google-error', listener);
     },
+    onGoogleOtpRequired: (callback) => {
+      const listener = (_event, challenge) => callback(challenge);
+      ipcRenderer.on('auth:google-otp-required', listener);
+      return () => ipcRenderer.removeListener('auth:google-otp-required', listener);
+    },
     logout: () => ipcRenderer.invoke('auth:logout'),
     requestRegistrationOtp: (payload) => ipcRenderer.invoke('auth:register-otp-request', payload),
     verifyRegistrationOtp: (payload) => ipcRenderer.invoke('auth:register-otp-verify', payload),

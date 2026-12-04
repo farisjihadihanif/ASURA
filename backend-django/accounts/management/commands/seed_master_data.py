@@ -162,6 +162,8 @@ class Command(BaseCommand):
                                 "status_pembayaran_ukt": "LUNAS", "dosen_pembimbing_akademik": lecturers[2],
                                 "nama_ortu": f"Bapak {person_name(stu_counter, 5).split()[0]}",
                                 "pekerjaan_ortu": "Wiraswasta",
+                                "status_beasiswa_aktif": is_faris,
+                                "nama_beasiswa_aktif": "Beasiswa Aktif" if is_faris else None,
                             },
                         )
                         have = set(StudentCourse.objects.filter(student=student).values_list("course_id", flat=True))
@@ -182,7 +184,7 @@ class Command(BaseCommand):
                                     total_sks += course.sks
                         if new_rows:
                             StudentCourse.objects.bulk_create(new_rows, batch_size=200)
-                        total_sks = 20 * (semester - 1)  # rata-rata beban studi 20 SKS per semester
+                        total_sks = 114 if is_faris else min(132, 19 * (semester - 1))  # mahasiswa aktif masih memiliki tanggungan SKS teori
                         student.total_sks = total_sks
                         student.total_sks_lulus = total_sks
                         student.ipk_kumulatif = Decimal(str(round(sum(ips) / len(ips), 2))) if ips else Decimal("0.00")

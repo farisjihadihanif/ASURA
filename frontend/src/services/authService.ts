@@ -7,6 +7,7 @@ export interface RegistrationOtpRequest {
   role: "GENERAL" | "STUDENT";
   channel: "email" | "phone";
   name: string;
+  username?: string;
   destination: string;
 }
 
@@ -95,6 +96,8 @@ export const authService = {
           "Identitas Google tidak dapat diverifikasi. Silakan coba lagi atau gunakan akun Google lain.",
         oauth_account_failed:
           "Akun Google tidak dapat diproses. Silakan coba lagi.",
+        oauth_otp_delivery_failed:
+          "Kode OTP tidak dapat dikirim ke email Google Anda. Periksa konfigurasi email server lalu coba lagi.",
       };
       throw new Error(messages[error] || "Masuk dengan Google gagal. Silakan coba lagi.");
     }
@@ -139,8 +142,8 @@ export const authService = {
     return data;
   },
 
-  async login(nip_nim: string, password: string): Promise<AuthResponse> {
-    const response = await api.post<AuthResponse>("/api/accounts/login/", { nip_nim, password });
+  async login(identifier: string, password: string): Promise<AuthResponse> {
+    const response = await api.post<AuthResponse>("/api/accounts/login/", { identifier, password });
     const data = response.data;
     if (data.access) {
       localStorage.setItem("asura_access_token", data.access);
@@ -185,6 +188,25 @@ export const authService = {
   async getMe(): Promise<User> {
     const response = await api.get<User>("/api/accounts/me/");
     localStorage.setItem("asura_user_info", JSON.stringify(response.data));
+    return response.data;
+  },
+
+  async updateProfile(payload: { nama?: string; username?: string; email?: string; avatar_url?: string }): Promise<User> {
+    const response = await api.patch<User>("/api/accounts/me/", payload);
+    localStorage.setItem("asura_user_info", JSON.stringify(response.data));
+    snapshotActive();
+    return response.data;
+  },
+
+  async changePassword(payload: {
+    current_password?: string;
+    new_password: string;
+    confirm_password: string;
+  }): Promise<{ message: string; has_password: boolean }> {
+    const response = await api.post<{ message: string; has_password: boolean }>(
+      "/api/accounts/me/password/",
+      payload,
+    );
     return response.data;
   },
 

@@ -34,7 +34,9 @@ function canSubmitNow() {
   return Boolean(
     state.isReadyToDraft &&
       state.intent &&
-      (!state.latestRequest || ['FAILED', 'REJECTED'].includes(state.latestRequest.status))
+      (!state.latestRequest ||
+        state.latestRequest.kode_surat !== state.intent ||
+        ['FAILED', 'REJECTED'].includes(state.latestRequest.status))
   );
 }
 function stripEmojiText(str) {
@@ -81,9 +83,45 @@ function appendBubble(text, sender = 'assistant') {
   $('messages-box').appendChild(div);
   $('messages-box').scrollTop = $('messages-box').scrollHeight;
 }
-function showPersistentNotice(message) {
-  $('persistent-notice-text').textContent = String(message || 'Terjadi kesalahan.');
-  $('persistent-notice').hidden = false;
+function cleanIpcError(err, fallback = 'Terjadi kesalahan.') {
+  const raw = typeof err === 'string' ? err : (err?.message || '');
+  const stripped = String(raw)
+    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+    .replace(/^(ReferenceError|TypeError|Error):\s*/i, '')
+    .trim();
+  return stripped || fallback;
+}
+function hidePopupModal() {
+  const backdrop = $('asura-modal-backdrop');
+  if (backdrop) backdrop.hidden = true;
+}
+function showPopupModal(message, options = {}) {
+  const cleanMsg = cleanIpcError(message, 'Terjadi kesalahan.');
+  const lower = cleanMsg.toLowerCase();
+  const type = options.type || (
+    lower.includes('berhasil') ? 'success'
+      : lower.includes('dibatalkan') || lower.includes('ditutup') ? 'info'
+        : 'error'
+  );
+  const title = options.title || (
+    type === 'success' ? 'Berhasil'
+      : type === 'info' ? 'Informasi'
+        : 'Terjadi Kendala'
+  );
+  const iconEl = $('asura-modal-icon');
+  if (iconEl) {
+    iconEl.className = `asura-modal-icon is-${type}`;
+    iconEl.textContent = type === 'success' ? '✓' : type === 'info' ? 'i' : '!';
+  }
+  if ($('asura-modal-title')) $('asura-modal-title').textContent = title;
+  if ($('asura-modal-message')) $('asura-modal-message').textContent = cleanMsg;
+  if ($('asura-modal-backdrop')) {
+    $('asura-modal-backdrop').hidden = false;
+    $('asura-modal-ok')?.focus();
+  }
+}
+function showPersistentNotice(message, options = {}) {
+  showPopupModal(message, options);
 }
 async function uploadCustomSignatureDesktop(requestId) {
   const input = document.createElement('input');
@@ -338,8 +376,10 @@ async function initNewThread() {
     appendBubble(`Gagal terhubung ke server ASURA: ${err.message}`);
   }
 }
+let isRefreshingThread = false;
 async function refreshThreadState(forceRender = false) {
-  if (!state.threadId) return;
+  if (!state.threadId || isRefreshingThread) return;
+  isRefreshingThread = true;
   try {
     const detail = await window.asuraAPI.api.call({
       method: 'GET',
@@ -370,7 +410,10 @@ async function refreshThreadState(forceRender = false) {
     }
     state.lastKnownStatus = newStatus;
     renderActionBar(detail.action_options || [], forceRender);
-  } catch {}
+  } catch {
+  } finally {
+    isRefreshingThread = false;
+  }
 }
 async function sendMessage(text) {
   const clean = String(text || '').trim();
@@ -393,7 +436,7 @@ async function sendMessage(text) {
     });
     await refreshThreadState(true);
   } catch (err) {
-    showPersistentNotice(`Terjadi kendala: ${err.message}`);
+    showPopupModal(cleanIpcError(err, "Terjadi kendala."), { title: "Gagal", type: "error" });
   } finally {
     $('btn-send').disabled = false;
   }
@@ -415,7 +458,7 @@ async function createAndIssueSurat() {
     });
     await refreshThreadState(true);
   } catch (err) {
-    showPersistentNotice(`Gagal memproses surat: ${err.message}`);
+    showPopupModal(cleanIpcError(err, "Gagal memproses surat."), { title: "Gagal Memproses Surat", type: "error" });
   }
 }
 async function sendEmailInline(requestId, targetEmail) {
@@ -430,7 +473,7 @@ async function sendEmailInline(requestId, targetEmail) {
   } catch (err) {
     state.showEmailBox = false;
     renderActionBar([], true);
-    showPersistentNotice(`Gagal mengirim email: ${err.message}`);
+    showPopupModal(cleanIpcError(err, "Gagal mengirim email."), { title: "Kirim Email Gagal", type: "error" });
   }
 }
 async function printApprovedSurat(requestId) {
@@ -440,7 +483,7 @@ async function printApprovedSurat(requestId) {
   try {
     const printRes = await window.asuraAPI.printer.printRequest({ requestId, deviceName: '' });
     if (printRes?.cancelled) {
-      showPersistentNotice('Dialog cetak ditutup; surat belum dicetak dan statusnya tidak diubah.');
+      showPopupModal('Dialog cetak ditutup; surat belum dicetak.', { title: 'Cetak Dibatalkan', type: 'info' });
       return;
     }
     await window.asuraAPI.api.call({
@@ -449,14 +492,19 @@ async function printApprovedSurat(requestId) {
       body: {},
     });
     await refreshThreadState(true);
-    showPersistentNotice(`Surat berhasil dikirim ke printer ${printRes?.deviceName || 'yang dipilih'}.`);
+    showPopupModal(`Surat berhasil dikirim ke printer (${printRes?.deviceName || 'printer pilihan Anda'}).`, {
+      title: 'Cetak Berhasil',
+      type: 'success',
+    });
   } catch (err) {
-    const message = err.message === 'NO_PHYSICAL_PRINTER'
-      ? 'Tidak ditemukan printer fisik yang siap digunakan. Hubungkan printer atau gunakan Unduh PDF.'
-      : err.message === 'PRINT_FAILED'
-        ? 'Pencetakan gagal. Periksa koneksi printer lalu coba lagi, atau gunakan Unduh PDF.'
-        : `Pencetakan tidak berhasil: ${err.message}`;
-    showPersistentNotice(message);
+    const code = cleanIpcError(err, 'PRINT_FAILED');
+    const message =
+      code.includes('NO_PRINTER_AVAILABLE') || code.includes('NO_PHYSICAL_PRINTER')
+        ? 'Tidak ada printer yang terdeteksi di perangkat ini. Pastikan printer terpasang atau gunakan tombol Unduh PDF.'
+        : code.includes('PRINT_FAILED')
+          ? 'Pencetakan gagal. Periksa koneksi printer Anda lalu coba lagi, atau gunakan tombol Unduh PDF.'
+          : `Pencetakan tidak berhasil: ${code}`;
+    showPopupModal(message, { title: 'Cetak ke Printer Gagal', type: 'error' });
   } finally {
     state.isPrinting = false;
     renderActionBar([], true);
@@ -466,18 +514,24 @@ async function downloadSuratPdf(requestId) {
   try {
     const result = await window.asuraAPI.printer.savePdf({ requestId });
     if (result?.cancelled) {
-      showPersistentNotice('Unduh PDF dibatalkan; tidak ada berkas yang disimpan.');
       return;
     }
-    showPersistentNotice('Salinan PDF berhasil disimpan.');
+    showPopupModal(`Salinan PDF berhasil disimpan di: ${result?.filePath || 'folder pilihan Anda'}`, {
+      title: 'Unduh PDF Berhasil',
+      type: 'success',
+    });
   } catch (err) {
-    showPersistentNotice(`Unduh PDF gagal: ${err.message}`);
+    showPopupModal(`Unduh PDF gagal: ${cleanIpcError(err, 'Gagal menyimpan berkas PDF.')}`, {
+      title: 'Unduh PDF Gagal',
+      type: 'error',
+    });
   }
 }
 document.addEventListener('DOMContentLoaded', async () => {
-  $('persistent-notice-close').addEventListener('click', () => {
-    $('persistent-notice').hidden = true;
-    $('persistent-notice-text').textContent = '';
+  $('persistent-notice-close')?.addEventListener('click', hidePopupModal);
+  $('asura-modal-ok')?.addEventListener('click', hidePopupModal);
+  $('asura-modal-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === $('asura-modal-backdrop')) hidePopupModal();
   });
   $('mascot-btn').addEventListener('click', () => void openPopup());
   $('btn-close').addEventListener('click', () => void closePopup());
@@ -491,6 +545,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('google-login-status').hidden = true;
     showPersistentNotice(message);
   });
+  if (window.asuraAPI.auth.onGoogleOtpRequired) {
+    window.asuraAPI.auth.onGoogleOtpRequired((challenge) => {
+      $('google-login-status').hidden = true;
+      $('login-error').hidden = true;
+      showRegister(true);
+      const roleVal = challenge.role === 'STUDENT' ? 'STUDENT' : 'GENERAL';
+      const roleRadio = document.querySelector(`input[name="role"][value="${roleVal}"]`);
+      if (roleRadio) roleRadio.checked = true;
+      const emailRadio = document.querySelector('input[name="channel"][value="email"]');
+      if (emailRadio) emailRadio.checked = true;
+      syncRegistrationFields();
+      $('reg-name').value = challenge.name || '';
+      $('reg-destination').value = challenge.email || '';
+      registrationChallengeId = challenge.challenge_id || '';
+      $('reg-otp-fields').hidden = false;
+      $('reg-otp').required = true;
+      $('btn-edit-registration').hidden = false;
+      $('btn-register-submit').textContent = 'Verifikasi OTP & Masuk';
+      $('register-form').action = '/api/accounts/register/otp/verify/';
+      $('reg-otp-hint').textContent = `Kode OTP 6 digit telah dikirim ke ${challenge.email || 'email Google Anda'}. Berlaku ${Math.ceil((challenge.expires_in || 300) / 60)} menit.`;
+      $('register-status').textContent = challenge.message || 'Masukkan kode OTP 6 digit untuk mengaktifkan akun Google Anda.';
+      $('register-status').hidden = false;
+      $('reg-otp').focus();
+    });
+  }
   const savedGoogleLoginError = await window.asuraAPI.auth.getGoogleLoginError();
   if (savedGoogleLoginError) {
     showPersistentNotice(savedGoogleLoginError);
@@ -605,6 +684,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if ($('asura-modal-backdrop') && !$('asura-modal-backdrop').hidden) { hidePopupModal(); return; }
       const menuWasOpen = !$('header-dropdown').hidden;
       $('header-dropdown').hidden = true;
       $('history-drawer').hidden = true;
@@ -707,12 +787,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('btn-login-submit').disabled = true;
     try {
       const user = await window.asuraAPI.auth.login({
-        nip_nim: $('input-nim').value.trim(),
+        identifier: $('input-nim').value.trim(),
         password: $('input-pass').value,
       });
       applyAuthState(user);
     } catch (err) {
-      showPersistentNotice(err.message || 'Login gagal.');
+      showPopupModal(cleanIpcError(err, 'Email/username atau kata sandi salah.'), { title: 'Login Gagal', type: 'error' });
     } finally {
       $('btn-login-submit').disabled = false;
     }
@@ -726,7 +806,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       $('google-login-status').textContent = 'Selesaikan login di browser; ASURA akan terbuka kembali setelah berhasil.';
       $('google-login-status').hidden = false;
     } catch (err) {
-      showPersistentNotice(err.message || 'Login Google gagal.');
+      showPopupModal(cleanIpcError(err, 'Login Google gagal.'), { title: 'Login Google Gagal', type: 'error' });
     } finally {
       $('btn-google-login').disabled = false;
     }
@@ -747,9 +827,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   const savedUser = await window.asuraAPI.auth.getUser();
   applyAuthState(savedUser);
+  let pollTick = 0;
   state.pollTimer = window.setInterval(() => {
-    // Sinkron realtime dengan web: selama popup terbuka dan user login
-    if (state.user && state.threadId && !$('popup-panel').hidden && !document.hidden) {
+    pollTick += 1;
+    if (!state.user || !state.threadId || $('popup-panel').hidden || document.hidden) return;
+    const isProcessing = Boolean(
+      state.latestRequest && ['SUBMITTED', 'PENDING_APPROVAL', 'IN_REVIEW'].includes(state.latestRequest.status)
+    );
+    if (isProcessing || pollTick % 4 === 0) {
       void refreshThreadState(false);
     }
   }, 2500);

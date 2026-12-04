@@ -61,7 +61,12 @@ class AutoSuratSessionManager:
                 logger.error("Gagal memperbarui status expired pada database: %s", db_exc)
 
         # Ambil snapshot slot terakhir dari ChatMessage
-        reconstructed_slots = getattr(last_msg, "slots_snapshot", {}) or {}
+        raw_snapshot = getattr(last_msg, "slots_snapshot", {}) or {}
+        reconstructed_slots = (
+            raw_snapshot
+            if isinstance(raw_snapshot, dict) and "event" not in raw_snapshot
+            else {}
+        )
 
         # Tentukan status state
         if not thread:
@@ -179,6 +184,35 @@ class AutoSuratSessionManager:
                         last_msg.save(update_fields=['slots_snapshot'])
         except Exception as db_exc:
             logger.error("Gagal melakukan persistensi fallback ke database: %s", db_exc)
+
+    @classmethod
+    def reset_active_session(cls, thread_id: str) -> None:
+        """Reset intent & slots pada thread yang tetap ACTIVE agar surat berikutnya di sesi yang sama langsung bersih."""
+        redis_key = cls._get_redis_key(thread_id)
+        fresh = {
+            "state": "ACTIVE",
+            "intent": None,
+            "pending_intent": None,
+            "is_waiting_for_switch_confirmation": False,
+            "pending_user_message": None,
+            "is_waiting_for_intent_clarification": False,
+            "candidate_intents": [],
+            "staged_slots": {},
+            "staged_document_summary": None,
+            "slots": {},
+            "missing_slots": [],
+        }
+        try:
+            cache.set(redis_key, fresh, timeout=cls.TTL_SECONDS)
+        except Exception as cache_exc:
+            logger.warning("Gagal mereset sesi cache thread=%s: %s", thread_id, cache_exc)
+        try:
+            ChatThread.objects.filter(id=thread_id).update(
+                document_type=None,
+                status=ChatThread.ThreadStatus.ACTIVE,
+            )
+        except Exception as db_exc:
+            logger.error("Gagal mereset document_type ChatThread=%s: %s", thread_id, db_exc)
 
     @classmethod
     def clear_session(cls, thread_id: str, target_status: str = ChatThread.ThreadStatus.CANCELLED):

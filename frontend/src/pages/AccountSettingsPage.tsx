@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, Camera, CheckCircle2, Crop, GraduationCap, KeyRound, Lock, Save, ShieldAlert, Trash2, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { extractErrorMessage } from "../services/api";
@@ -7,16 +7,51 @@ import {
   SELF_ACCOUNT_DELETE_CONFIRMATION,
   matchesDeletionConfirmation,
 } from "./adminAccountActions.mjs";
+import AvatarCropModal from "../components/AvatarCropModal";
 import "./AccountSettingsPage.css";
 
+function getInitials(name?: string) {
+  const clean = (name || "AS").trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+}
+
 export default function AccountSettingsPage() {
-  const { user, deleteAccount } = useAuth();
+  const { user, updateProfile, changePassword, deleteAccount } = useAuth();
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [nama, setNama] = useState(user?.nama || "");
+  const [username, setUsername] = useState(user?.username || "");
+  const [email, setEmail] = useState(user?.email || "");
+  const [avatarUrl, setAvatarUrl] = useState(user?.avatar_url || "");
+  const [cropSource, setCropSource] = useState<File | string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNotice, setProfileNotice] = useState("");
+  const [profileError, setProfileError] = useState("");
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (user) {
+      setNama(user.nama || "");
+      setUsername(user.username || "");
+      setEmail(user.email || "");
+      setAvatarUrl(user.avatar_url || "");
+    }
+  }, [user]);
 
   useEffect(() => {
     if (dialogOpen && !dialogRef.current?.open) dialogRef.current?.showModal();
@@ -24,6 +59,74 @@ export default function AccountSettingsPage() {
 
   const dismissDialog = () => {
     if (!deleting) dialogRef.current?.close();
+  };
+
+  const handleAvatarFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+      setProfileError("Pilih file gambar berformat JPG, PNG, atau WebP.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileError("Ukuran file gambar maksimal 5 MB.");
+      return;
+    }
+    setProfileError("");
+    setCropSource(file);
+  };
+
+  const handleSaveProfile = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSavingProfile(true);
+    setProfileError("");
+    setProfileNotice("");
+    try {
+      await updateProfile({
+        nama: nama.trim(),
+        username: username.trim(),
+        email: email.trim(),
+        avatar_url: avatarUrl,
+      });
+      setProfileNotice("Profil berhasil diperbarui.");
+    } catch (saveErr) {
+      setProfileError(extractErrorMessage(saveErr, "Perubahan profil gagal disimpan."));
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPasswordError("");
+    setPasswordNotice("");
+    const cleanNew = newPassword.trim();
+    const cleanConfirm = confirmPassword.trim();
+    if (cleanNew.length < 6) {
+      setPasswordError("Kata sandi baru minimal 6 karakter.");
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      setPasswordError("Konfirmasi kata sandi baru tidak cocok.");
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const res = await changePassword({
+        current_password: user?.has_password ? currentPassword : "",
+        new_password: cleanNew,
+        confirm_password: cleanConfirm,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordNotice(res.message || "Kata sandi berhasil diperbarui.");
+    } catch (pwdErr) {
+      setPasswordError(extractErrorMessage(pwdErr, "Kata sandi belum berhasil diperbarui."));
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const handleDelete = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -44,29 +147,325 @@ export default function AccountSettingsPage() {
   return (
     <main className="account-settings min-h-screen px-4 py-8 sm:px-8">
       <div className="account-settings-shell mx-auto max-w-4xl">
-        <Link to={user?.role === "ADMIN" ? "/admin" : user?.role === "LECTURER" ? "/approvals" : "/chat"} className="account-settings-back">
+        <Link
+          to={user?.role === "ADMIN" ? "/admin" : user?.role === "LECTURER" ? "/approvals" : "/chat"}
+          className="account-settings-back"
+        >
           <ArrowLeft size={17} aria-hidden="true" />
           Kembali
         </Link>
+
         <header className="account-settings-card account-settings-header mt-5">
-          <p className="account-settings-eyebrow">PENGATURAN AKUN</p>
-          <h1>Pengaturan</h1>
-          <p className="account-settings-muted">Kelola akses dan data akun ASURA Anda.</p>
+          <p className="account-settings-eyebrow">PENGATURAN AKUN · ASURA</p>
+          <h1>Pengaturan Profil</h1>
+          <p className="account-settings-muted">
+            Perbarui nama, email, foto profil, dan kelola akses akun ASURA Anda.
+          </p>
         </header>
 
         <section className="account-settings-card mt-5" aria-labelledby="account-identity-heading">
-          <h2 id="account-identity-heading">Identitas akun</h2>
-          <dl className="account-settings-identity">
-            <div><dt>Nama</dt><dd>{user?.nama || "—"}</dd></div>
-            <div><dt>Email</dt><dd>{user?.email || "Tidak ditautkan"}</dd></div>
-            <div><dt>Peran</dt><dd>{user?.role || "—"}</dd></div>
-          </dl>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 id="account-identity-heading">Edit Profil</h2>
+              <p className="account-settings-muted">
+                Perubahan langsung diterapkan pada tampilan dashboard, sidebar, dan sesi Anda.
+              </p>
+            </div>
+            <span className="account-settings-role-pill">{user?.role || "USER"}</span>
+          </div>
+
+          <form className="mt-6 space-y-5" onSubmit={(event) => void handleSaveProfile(event)}>
+            <div className="account-settings-avatar-row">
+              {avatarUrl ? (
+                <img src={avatarUrl} alt={nama || "Foto profil"} className="account-settings-avatar-img" />
+              ) : (
+                <div className="account-settings-avatar-fallback" aria-hidden="true">
+                  {getInitials(nama || user?.nama)}
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-sm font-bold text-[#27211e]">Foto Profil</p>
+                <p className="text-xs text-[#73675f]">
+                  Format JPG, PNG, atau WebP. Setelah dipilih, geser & zoom pada pratinjau sebelum disimpan.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={handleAvatarFileChange}
+                  />
+                  <button
+                    type="button"
+                    className="account-settings-secondary-button"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Camera size={15} aria-hidden="true" />
+                    Unggah foto
+                  </button>
+                  {avatarUrl && (
+                    <>
+                      <button
+                        type="button"
+                        className="account-settings-secondary-button"
+                        onClick={() => setCropSource(avatarUrl)}
+                      >
+                        <Crop size={15} aria-hidden="true" />
+                        Sesuaikan
+                      </button>
+                      <button
+                        type="button"
+                        className="account-settings-secondary-button"
+                        onClick={() => setAvatarUrl("")}
+                      >
+                        <X size={15} aria-hidden="true" />
+                        Hapus foto
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="account-settings-label-block">
+                <span>Nama lengkap</span>
+                <input
+                  type="text"
+                  className="account-settings-input"
+                  value={nama}
+                  onChange={(event) => setNama(event.target.value)}
+                  maxLength={255}
+                  required
+                />
+              </label>
+
+              <label className="account-settings-label-block">
+                <span>Username (untuk login)</span>
+                <input
+                  type="text"
+                  className="account-settings-input"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  maxLength={50}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="contoh: faris.lubis"
+                />
+              </label>
+
+              <label className="account-settings-label-block">
+                <span>Email (untuk login / profil)</span>
+                <input
+                  type="email"
+                  className="account-settings-input"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  maxLength={254}
+                  placeholder="nama@domain.com"
+                />
+              </label>
+            </div>
+
+            {user?.nip_nim && (
+              <p className="text-xs text-[#73675f]">
+                NIM / NIP terdaftar: <strong className="text-[#27211e]">{user.nip_nim}</strong>
+              </p>
+            )}
+
+            {profileError && (
+              <p className="account-settings-error" role="alert">{profileError}</p>
+            )}
+            {profileNotice && (
+              <p className="account-settings-success" role="status">
+                <CheckCircle2 size={16} aria-hidden="true" />
+                {profileNotice}
+              </p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="account-settings-primary-button"
+                disabled={savingProfile || !nama.trim()}
+              >
+                <Save size={16} aria-hidden="true" />
+                {savingProfile ? "Menyimpan..." : "Simpan perubahan"}
+              </button>
+            </div>
+          </form>
+        </section>
+
+
+
+        {user?.role === "STUDENT" && user?.profile?.nim && (
+          <section className="account-settings-card mt-5" aria-labelledby="account-academic-heading">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="account-settings-password-mark" aria-hidden="true">
+                  <GraduationCap size={19} />
+                </div>
+                <div>
+                  <h2 id="account-academic-heading">Status Akademik Mahasiswa</h2>
+                  <p className="account-settings-muted">
+                    Data ini digunakan ASURA untuk memverifikasi kelayakan pengajuan surat kampus secara otomatis.
+                  </p>
+                </div>
+              </div>
+              <span className="account-settings-role-pill">
+                {user.profile.status_akademik || "AKTIF"}
+              </span>
+            </div>
+
+            <dl className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
+                <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">NIM · Prodi</dt>
+                <dd className="mt-1 text-sm font-bold text-[#27211e]">
+                  {user.profile.nim} · {user.profile.prodi || "—"}
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
+                <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">Semester · SKS Lulus</dt>
+                <dd className="mt-1 text-sm font-bold text-[#27211e]">
+                  Semester {user.profile.semester_aktif ?? "—"} · {user.profile.total_sks_lulus ?? 0} SKS
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
+                <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">IPK · Status UKT</dt>
+                <dd className="mt-1 text-sm font-bold text-[#27211e]">
+                  IPK {(user.profile.ipk_kumulatif ?? 0).toFixed(2)} · UKT {user.profile.status_pembayaran_ukt || "LUNAS"}
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
+                <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">Status Beasiswa</dt>
+                <dd className="mt-1 text-sm font-bold text-[#27211e]">
+                  {user.profile.status_beasiswa_aktif
+                    ? `Aktif (${user.profile.nama_beasiswa_aktif || "Penerima Beasiswa"})`
+                    : "Tidak sedang menerima beasiswa"}
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
+                <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">KRS Skripsi / TA</dt>
+                <dd className="mt-1 text-sm font-bold text-[#27211e]">
+                  {user.profile.status_krs_skripsi ? "Sudah memprogram KRS Skripsi" : "Belum memprogram KRS Skripsi"}
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
+                <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">Etik &amp; Disiplin</dt>
+                <dd className="mt-1 text-sm font-bold text-[#27211e]">
+                  {user.profile.catatan_pelanggaran_etik || user.profile.status_disiplin_kampus === false
+                    ? "Ada catatan etik/disiplin"
+                    : "Baik (bebas pelanggaran)"}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        )}
+
+        <section className="account-settings-card mt-5" aria-labelledby="account-password-heading">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="account-settings-password-mark" aria-hidden="true">
+                <KeyRound size={19} />
+              </div>
+              <div>
+                <h2 id="account-password-heading">
+                  {user?.has_password ? "Ganti Kata Sandi" : "Buat Kata Sandi Akun"}
+                </h2>
+                <p className="account-settings-muted">
+                  {user?.has_password
+                    ? "Ubah kata sandi akun Anda secara mandiri. Riwayat waktu perubahan dicatat untuk keamanan tanpa menampilkan sandi baru Anda kepada administrator."
+                    : "Akun Anda belum memiliki kata sandi (daftar via OTP/Google). Buat kata sandi agar bisa masuk langsung memakai email atau username."}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form className="mt-5 space-y-4" onSubmit={(event) => void handleChangePassword(event)}>
+            {user?.has_password && (
+              <label className="account-settings-label-block">
+                <span>Kata sandi saat ini</span>
+                <input
+                  type="password"
+                  className="account-settings-input"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  autoComplete="current-password"
+                  placeholder="Masukkan kata sandi saat ini"
+                  required
+                />
+              </label>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="account-settings-label-block">
+                <span>Kata sandi baru</span>
+                <input
+                  type="password"
+                  className="account-settings-input"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={6}
+                  maxLength={128}
+                  placeholder="Minimal 6 karakter"
+                  required
+                />
+              </label>
+
+              <label className="account-settings-label-block">
+                <span>Ulangi kata sandi baru</span>
+                <input
+                  type="password"
+                  className="account-settings-input"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={6}
+                  maxLength={128}
+                  placeholder="Ketik ulang kata sandi baru"
+                  required
+                />
+              </label>
+            </div>
+
+            {passwordError && (
+              <p className="account-settings-error" role="alert">{passwordError}</p>
+            )}
+            {passwordNotice && (
+              <p className="account-settings-success" role="status">
+                <CheckCircle2 size={16} aria-hidden="true" />
+                {passwordNotice}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#73675f] inline-flex items-center gap-1.5">
+                <Lock size={13} aria-hidden="true" />
+                Kata sandi dienkripsi (PBKDF2) dan tidak dapat dilihat oleh siapa pun termasuk admin.
+              </p>
+              <button
+                type="submit"
+                className="account-settings-primary-button"
+                disabled={savingPassword || newPassword.trim().length < 6 || !confirmPassword.trim()}
+              >
+                <KeyRound size={15} aria-hidden="true" />
+                {savingPassword
+                  ? "Menyimpan..."
+                  : user?.has_password
+                    ? "Perbarui kata sandi"
+                    : "Simpan kata sandi"}
+              </button>
+            </div>
+          </form>
         </section>
 
         <section className="account-settings-card account-settings-danger mt-5" aria-labelledby="account-delete-heading">
           <div className="account-settings-danger-mark"><ShieldAlert size={20} aria-hidden="true" /></div>
           <div className="min-w-0 flex-1">
-            <h2 id="account-delete-heading">Hapus akun</h2>
+            <h2 id="account-delete-heading">Hapus akun saya</h2>
             <p className="account-settings-muted">
               Menghapus akun akan mengakhiri akses dan menghapus profil serta riwayat percakapan pribadi.
               Tindakan ini tidak dapat dibatalkan.
@@ -78,11 +477,15 @@ export default function AccountSettingsPage() {
               {user?.role === "ADMIN" && <li>Penghapusan ditolak jika Anda adalah satu-satunya admin aktif.</li>}
             </ul>
             {error && <p className="account-settings-error mt-4" role="alert">{error}</p>}
-            <button type="button" className="account-settings-delete-button mt-5" onClick={() => {
-              setConfirmation("");
-              setError("");
-              setDialogOpen(true);
-            }}>
+            <button
+              type="button"
+              className="account-settings-delete-button mt-5"
+              onClick={() => {
+                setConfirmation("");
+                setError("");
+                setDialogOpen(true);
+              }}
+            >
               <Trash2 size={17} aria-hidden="true" />
               Hapus akun saya
             </button>
@@ -135,6 +538,17 @@ export default function AccountSettingsPage() {
           </div>
         </form>
       </dialog>
+
+      {cropSource && (
+        <AvatarCropModal
+          source={cropSource}
+          onCancel={() => setCropSource(null)}
+          onConfirm={(croppedDataUrl) => {
+            setAvatarUrl(croppedDataUrl);
+            setCropSource(null);
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -9,6 +9,7 @@ import LecturerApprovalsPage from "./pages/LecturerApprovalsPage";
 import VerifySuratPage from "./pages/VerifySuratPage";
 import GoogleCallbackPage from "./pages/GoogleCallbackPage";
 import AdminDashboardPage from "./pages/AdminDashboardPage";
+import AccountSettingsPage from "./pages/AccountSettingsPage";
 
 const HomeRedirect: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
@@ -60,6 +61,15 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedRoles={["LECTURER", "STAFF", "ADMIN"]}>
                 <LecturerApprovalsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute allowedRoles={["STUDENT", "LECTURER", "GENERAL", "ADMIN"]}>
+                <AccountSettingsPage />
               </ProtectedRoute>
             }
           />

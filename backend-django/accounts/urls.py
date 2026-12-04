@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import LoginAPIView, GetMeAPIView, LogoutAPIView, SelfDeleteAccountAPIView, TokenRefreshAPIView
+from .views import ChangeOwnPasswordAPIView, LoginAPIView, GetMeAPIView, LogoutAPIView, SelfDeleteAccountAPIView, TokenRefreshAPIView
 from .register_views import RegisterAPIView, RegisterLookupAPIView
 from .otp_registration import RegistrationOtpRequestAPIView, RegistrationOtpVerifyAPIView
 from .admin_views import (
@@ -10,6 +10,7 @@ from .admin_views import (
     AdminLecturerListAPIView,
     AdminOverviewAPIView,
     AdminRegistrationListAPIView,
+    AdminSeedCleanupAPIView,
     AdminSuratListAPIView,
     AdminSuratLifecycleAPIView,
     AdminUserDetailAPIView,
@@ -39,6 +40,7 @@ urlpatterns = [
     path('register/otp/verify/', RegistrationOtpVerifyAPIView.as_view(), name='api-register-otp-verify'),
     path('admin/overview/', AdminOverviewAPIView.as_view(), name='api-admin-overview'),
     path('admin/registrations/', AdminRegistrationListAPIView.as_view(), name='api-admin-registrations'),
+    path('admin/seed-cleanup/', AdminSeedCleanupAPIView.as_view(), name='api-admin-seed-cleanup'),
     path('admin/users/<str:user_id>/', AdminUserDetailAPIView.as_view(), name='api-admin-user'),
     path('admin/lecturers/', AdminLecturerListAPIView.as_view(), name='api-admin-lecturers'),
     path('admin/lecturers/<str:lecturer_id>/', AdminLecturerListAPIView.as_view(), name='api-admin-lecturer'),
@@ -50,5 +52,6 @@ urlpatterns = [
     path('admin/eligibility-denials/', AdminEligibilityAttemptListAPIView.as_view(), name='api-admin-eligibility-denials'),
     path('admin/audit-events/', AdminAuditEventListAPIView.as_view(), name='api-admin-audit-events'),
     path('me/', GetMeAPIView.as_view(), name='api-get-me'),
+    path('me/password/', ChangeOwnPasswordAPIView.as_view(), name='api-change-own-password'),
     path('me/delete/', SelfDeleteAccountAPIView.as_view(), name='api-delete-own-account'),
 ]

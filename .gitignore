@@ -28,3 +28,7 @@ Thumbs.db
 #dokumentasi
 DOKUMENTASI_PROJECT.md
 PLANNING_V2.md
+
+db.sqlite3-wal
+db.sqlite3-shm
+*.zip

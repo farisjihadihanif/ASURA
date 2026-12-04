@@ -206,6 +206,16 @@ async function completeDesktopGoogleLogin(callbackUrl) {
       endpoint: '/api/accounts/google/desktop/exchange/',
       body: { ticket: callback.ticket, code_verifier: pending.verifier },
     });
+    if (result && result.otp_required && typeof result.challenge_id === 'string') {
+      pendingGoogleLoginError = '';
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        resizeWidget(true);
+        mainWindow.focus();
+        mainWindow.webContents.send('auth:google-otp-required', result);
+      }
+      return;
+    }
     if (
       typeof result.access !== 'string' ||
       typeof result.refresh !== 'string' ||
@@ -324,18 +334,29 @@ async function createWindow() {
   });
 }
 async function resolveTargetPrinter(preferredDeviceName = '') {
-  if (!mainWindow) throw new Error('NO_PHYSICAL_PRINTER');
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return { name: '', isVirtual: false, hasAnyPrinter: false };
+  }
   const printers = await mainWindow.webContents.getPrintersAsync();
+  if (!Array.isArray(printers) || printers.length === 0) {
+    return { name: '', isVirtual: false, hasAnyPrinter: false };
+  }
   const isVirtualName = (n) => /pdf|xps|onenote|fax|webex/i.test(n || '');
   const physicalPrinters = printers.filter((printer) => !isVirtualName(printer.name));
-  if (physicalPrinters.length === 0) throw new Error('NO_PHYSICAL_PRINTER');
   if (preferredDeviceName) {
-    const exact = physicalPrinters.find((p) => p.name === preferredDeviceName);
-    if (exact) return { name: exact.name, isVirtual: false };
+    const exact = printers.find((p) => p.name === preferredDeviceName);
+    if (exact) return { name: exact.name, isVirtual: isVirtualName(exact.name), hasAnyPrinter: true };
   }
   const physicalDefault = physicalPrinters.find((p) => p.isDefault);
-  if (physicalDefault) return { name: physicalDefault.name, isVirtual: false };
-  return { name: physicalPrinters[0].name, isVirtual: false };
+  if (physicalDefault) return { name: physicalDefault.name, isVirtual: false, hasAnyPrinter: true };
+  if (physicalPrinters.length > 0) return { name: physicalPrinters[0].name, isVirtual: false, hasAnyPrinter: true };
+  const anyDefault = printers.find((p) => p.isDefault) || printers[0];
+  return { name: anyDefault ? anyDefault.name : '', isVirtual: true, hasAnyPrinter: true };
+}
+async function createTempHtmlFile(htmlContent, prefix = 'asura-print') {
+  const tmpFile = path.join(app.getPath('temp'), `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.html`);
+  await fs.promises.writeFile(tmpFile, String(htmlContent || ''), { encoding: 'utf8', mode: 0o600 });
+  return tmpFile;
 }
 async function printPdfDirectToPrinter(requestId, deviceName = '') {
   const res = await callBackend({
@@ -346,77 +367,137 @@ async function printPdfDirectToPrinter(requestId, deviceName = '') {
     throw new Error('Dokumen surat belum tersedia untuk dicetak.');
   }
   const targetPrinter = await resolveTargetPrinter(deviceName);
+  if (!targetPrinter.hasAnyPrinter) {
+    throw new Error('NO_PRINTER_AVAILABLE');
+  }
+  const tmpHtmlPath = await createTempHtmlFile(res.print_html, `asura-print-${requestId}`);
   const printWin = new BrowserWindow({
     width: 794,
     height: 1123,
     show: false,
-    parent: mainWindow,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       paintWhenInitiallyHidden: true,
     },
   });
+  const collapseWasSuppressed = suppressAutoCollapse;
+  suppressAutoCollapse = true;
+  holdCollapse(120000);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setAlwaysOnTop(false);
+  }
   try {
-    await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(res.print_html)}`);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    const collapseWasSuppressed = suppressAutoCollapse;
-    suppressAutoCollapse = true;
-    try {
-      const printResult = await new Promise((resolve, reject) => {
-        const printOpts = {
-          silent: false,
-          printBackground: true,
-          pageSize: 'A4',
-          ...(targetPrinter.name ? { deviceName: targetPrinter.name } : {}),
-        };
-        printWin.webContents.print(printOpts, (success, failureReason) => {
-          if (success) resolve({ printed: true, deviceName: targetPrinter.name });
-          else if (failureReason === 'cancelled') resolve({ cancelled: true });
-          else reject(new Error('PRINT_FAILED'));
-        });
+    await printWin.loadFile(tmpHtmlPath);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    const printResult = await new Promise((resolve, reject) => {
+      const printOpts = {
+        silent: false,
+        printBackground: true,
+        pageSize: 'A4',
+        ...(targetPrinter.name ? { deviceName: targetPrinter.name } : {}),
+      };
+      printWin.webContents.print(printOpts, (success, failureReason) => {
+        if (success) resolve({ printed: true, deviceName: targetPrinter.name || 'Printer pilihan Anda' });
+        else if (failureReason === 'cancelled' || failureReason === 'canceled') resolve({ cancelled: true });
+        else reject(new Error(failureReason ? `PRINT_FAILED:${failureReason}` : 'PRINT_FAILED'));
       });
-      return printResult;
-    } finally {
-      suppressAutoCollapse = collapseWasSuppressed;
-    }
+    });
+    return printResult;
   } finally {
+    suppressAutoCollapse = collapseWasSuppressed;
+    holdCollapse(1500);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(true, 'floating');
+      mainWindow.show();
+      mainWindow.focus();
+    }
     if (!printWin.isDestroyed()) {
       printWin.close();
     }
-    async function savePdfCopy(requestId) {
-      const res = await callBackend({
-        method: 'GET',
-        endpoint: `/api/surat/requests/${requestId}/preview-pdf/?encoding=base64`,
-      });
-      if (typeof res?.pdf_base64 !== 'string' || !res.pdf_base64) {
-        throw new Error('Dokumen surat belum tersedia untuk diunduh.');
-      }
-      const defaultName = path.basename(String(res.filename || `surat_${requestId}.pdf`));
-      const collapseWasSuppressed = suppressAutoCollapse;
-      suppressAutoCollapse = true;
-      let result;
-      try {
-        result = await dialog.showSaveDialog(mainWindow, {
-          title: 'Unduh salinan PDF',
-          defaultPath: defaultName.toLowerCase().endsWith('.pdf') ? defaultName : `${defaultName}.pdf`,
-          filters: [{ name: 'PDF', extensions: ['pdf'] }],
-        });
-      } finally {
-        suppressAutoCollapse = collapseWasSuppressed;
-      }
-      if (result.canceled || !result.filePath) return { cancelled: true };
-      const outputPath = result.filePath.toLowerCase().endsWith('.pdf') ? result.filePath : `${result.filePath}.pdf`;
-      await fs.promises.writeFile(outputPath, Buffer.from(res.pdf_base64, 'base64'));
-      return { saved: true, filePath: outputPath };
-    }
+    fs.promises.unlink(tmpHtmlPath).catch(() => {});
   }
 }
+async function savePdfCopy(requestId) {
+  const res = await callBackend({
+    method: 'GET',
+    endpoint: `/api/surat/requests/${requestId}/preview-pdf/?encoding=base64`,
+  });
+  let pdfBuffer = null;
+  if (typeof res?.pdf_base64 === 'string' && res.pdf_base64.trim()) {
+    pdfBuffer = Buffer.from(res.pdf_base64, 'base64');
+  } else if (typeof res?.print_html === 'string' && res.print_html.trim()) {
+    const tmpHtmlPath = await createTempHtmlFile(res.print_html, `asura-save-${requestId}`);
+    const pdfWin = new BrowserWindow({
+      width: 794,
+      height: 1123,
+      show: false,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, paintWhenInitiallyHidden: true },
+    });
+    try {
+      await pdfWin.loadFile(tmpHtmlPath);
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      pdfBuffer = await pdfWin.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
+    } finally {
+      if (!pdfWin.isDestroyed()) pdfWin.close();
+      fs.promises.unlink(tmpHtmlPath).catch(() => {});
+    }
+  }
+  if (!pdfBuffer || pdfBuffer.length === 0) {
+    throw new Error('Dokumen surat belum tersedia untuk diunduh.');
+  }
+  const rawName = path.basename(String(res?.filename || `surat_${requestId}.pdf`)).replace(/[<>:"/\|?*]+/g, '_');
+  const defaultFileName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
+  const defaultSavePath = path.join(app.getPath('downloads'), defaultFileName);
+
+  const collapseWasSuppressed = suppressAutoCollapse;
+  suppressAutoCollapse = true;
+  holdCollapse(120000);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setAlwaysOnTop(false);
+  }
+  let result;
+  try {
+    result = await dialog.showSaveDialog(mainWindow || undefined, {
+      title: 'Simpan Salinan PDF Surat',
+      defaultPath: defaultSavePath,
+      filters: [{ name: 'Dokumen PDF', extensions: ['pdf'] }],
+    });
+  } finally {
+    suppressAutoCollapse = collapseWasSuppressed;
+    holdCollapse(1500);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(true, 'floating');
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  }
+  if (result.canceled || !result.filePath) return { cancelled: true };
+  const outputPath = result.filePath.toLowerCase().endsWith('.pdf') ? result.filePath : `${result.filePath}.pdf`;
+  await fs.promises.writeFile(outputPath, pdfBuffer);
+  return { saved: true, filePath: outputPath };
+}
+const ALLOWED_BRIDGE_ORIGINS = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+]);
 function startLocalPrintBridge() {
   localBridgeServer = http.createServer((req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const origin = String(req.headers.origin || '');
+    const isAllowedOrigin = !origin || ALLOWED_BRIDGE_ORIGINS.has(origin);
+    if (origin && isAllowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (!isAllowedOrigin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Origin tidak diizinkan.' }));
+      return;
+    }
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
@@ -429,8 +510,16 @@ function startLocalPrintBridge() {
     }
     if (req.method === 'POST' && req.url === '/print') {
       let bodyStr = '';
-      req.on('data', (chunk) => { bodyStr += chunk; });
+      let tooLarge = false;
+      req.on('data', (chunk) => {
+        bodyStr += chunk;
+        if (bodyStr.length > 16384) {
+          tooLarge = true;
+          req.destroy();
+        }
+      });
       req.on('end', async () => {
+        if (tooLarge) return;
         try {
           const payload = bodyStr ? JSON.parse(bodyStr) : {};
           const requestId = Number(payload.requestId);

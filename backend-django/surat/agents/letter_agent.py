@@ -98,11 +98,13 @@ class SuratDraftingAgent:
     DEFAULT_MAX_REVISIONS: int = 1
     DEFAULT_MODEL_NAME: str = "gemini-3.5-flash-lite"
     FALLBACK_MODELS: tuple = (
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
         "gemini-flash-lite-latest",
         "gemini-flash-latest",
     )
+    _RESOLVED_MODEL_CACHE: Dict[str, str] = {}
+    _CLIENT_CACHE: Dict[tuple, Any] = {}
     DEFAULT_TIMEOUT_SECONDS: float = 30.0
 
     def __init__(
@@ -119,11 +121,13 @@ class SuratDraftingAgent:
             "GEMINI_API_KEY", os.environ.get("GOOGLE_API_KEY", "")
         )
         self.api_key: str = api_key if api_key is not None else str(resolved_key or "")
-        self.model_name: str = (
+        configured_model = (
             model_name
             if model_name is not None
             else str(_get_django_or_env_setting("GEMINI_MODEL_NAME", self.DEFAULT_MODEL_NAME))
         )
+        self._configured_model_name: str = configured_model
+        self.model_name: str = self._RESOLVED_MODEL_CACHE.get(configured_model, configured_model)
         self.critique_min_score: int = int(
             critique_min_score
             if critique_min_score is not None
@@ -177,11 +181,13 @@ class SuratDraftingAgent:
             ) from exc
 
         timeout_ms = int(self.timeout_seconds * 1000)
-        http_options = types.HttpOptions(api_version="v1beta", timeout=timeout_ms)
-        self._client = genai.Client(
-            api_key=self.api_key.strip(),
-            http_options=http_options,
-        )
+        cache_key = (self.api_key.strip(), timeout_ms)
+        cached = self._CLIENT_CACHE.get(cache_key)
+        if cached is None:
+            http_options = types.HttpOptions(api_version="v1beta", timeout=timeout_ms)
+            cached = genai.Client(api_key=self.api_key.strip(), http_options=http_options)
+            self._CLIENT_CACHE[cache_key] = cached
+        self._client = cached
         return self._client
 
     def get_required_fields_for_kode(
@@ -667,6 +673,7 @@ class SuratDraftingAgent:
                             config=config,
                         )
                         self.model_name = fallback_model
+                        self._RESOLVED_MODEL_CACHE[self._configured_model_name] = fallback_model
                         break
                     except Exception as fb_exc:
                         last_exc = fb_exc

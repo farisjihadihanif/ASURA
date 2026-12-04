@@ -715,9 +715,9 @@ def process_slot_filling_redis(
             + slots_summary
             + chr(10) * 2
             + (
-                "Silakan klik tombol **Buat Surat Custom** di bawah. Surat pribadi ini langsung jadi tanpa persetujuan dosen."
+                "ASURA langsung menyusun surat Anda secara otomatis."
                 if str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
-                else "Silakan klik tombol **Buat & Terbitkan Surat** di bawah agar ASURA menyusun dan menerbitkan surat resmi secara otomatis."
+                else "ASURA langsung menyusun draf resmi dan menerbitkan surat Anda secara otomatis."
             )
         )
     # 1. GUNAKAN AI / EXTRACTOR UNTUK MENANGKAP SLOT DARI PESAN BEBAS USER & BERKAS LAMPIRAN
@@ -737,44 +737,62 @@ def process_slot_filling_redis(
     if is_pure_intent_declaration:
         extracted_data = {}
     else:
-        try:
-            agent = SuratDraftingAgent()
-            # Meminta AI mengekstrak data apa saja yang relevan dari pesan bebas user dan dokumen lampiran saat ini
-            extraction_result = agent.extract_slots_from_text(
-                user_prompt_context=user_message,
-                kode_surat=surat_type.kode_surat,
-                required_fields=required_fields,
-                current_slots=None if is_initial_turn else current_slots,
-                attachments=attachments,
-            )
-            extracted_data = getattr(extraction_result, "extracted_slots", {}) or {}
-            # Pada giliran pertama (saat user baru menyebutkan jenis surat saja seperti "Saya mau buat surat magang"),
-            # cegah fallback darurat memasukkan kalimat pembuka ke dalam slot pertama jika bukan nilai faktual
-            if is_initial_turn and len(extracted_data) == 1 and not attachments:
-                only_val = str(next(iter(extracted_data.values()))).strip()
-                if only_val.lower() == user_message.strip().lower():
-                    extracted_data = {}
-        except Exception:
-            extracted_data = {}
-            if not is_initial_turn and not attachments:
-                # Fallback darurat jika ekstraksi AI gagal pada giliran tanya-jawab slot
-                for item in required_fields:
-                    fk = item.get("field")
-                    if fk not in current_slots or not current_slots[fk]:
-                        extracted_data[fk] = user_message
-                        break
-
-        # Jaring pengaman deterministik multi-slot: tangkap seluruh parameter komposit dari pesan
-        if not is_pure_intent_declaration and user_message:
-            det_slots = extract_composite_slots_deterministically(
+        det_slots = (
+            extract_composite_slots_deterministically(
                 user_message=user_message,
                 required_fields=required_fields,
                 current_slots=current_slots,
             )
+            if user_message
+            else {}
+        )
+        missing_keys = [
+            str(item.get("field"))
+            for item in required_fields
+            if item.get("field") and not current_slots.get(item.get("field"))
+        ]
+        all_filled_locally = bool(missing_keys) and all(bool(det_slots.get(k)) for k in missing_keys)
+        single_missing_short_answer = (
+            not is_initial_turn
+            and not attachments
+            and len(missing_keys) == 1
+            and bool(user_message.strip())
+            and len(user_message.strip()) <= 160
+            and not is_out_of_context_message(user_message)
+        )
+
+        if not attachments and all_filled_locally:
+            extracted_data = dict(det_slots)
+        elif single_missing_short_answer and not det_slots:
+            extracted_data = {missing_keys[0]: user_message.strip()}
+        else:
+            try:
+                agent = SuratDraftingAgent()
+                extraction_result = agent.extract_slots_from_text(
+                    user_prompt_context=user_message,
+                    kode_surat=surat_type.kode_surat,
+                    required_fields=required_fields,
+                    current_slots=None if is_initial_turn else current_slots,
+                    attachments=attachments,
+                )
+                extracted_data = getattr(extraction_result, "extracted_slots", {}) or {}
+                if is_initial_turn and len(extracted_data) == 1 and not attachments:
+                    only_val = str(next(iter(extracted_data.values()))).strip()
+                    if only_val.lower() == user_message.strip().lower():
+                        extracted_data = {}
+            except Exception:
+                extracted_data = {}
+                if not is_initial_turn and not attachments:
+                    for item in required_fields:
+                        fk = item.get("field")
+                        if fk not in current_slots or not current_slots[fk]:
+                            extracted_data[fk] = user_message
+                            break
+
             for dk, dv in det_slots.items():
                 if dk not in extracted_data or not extracted_data.get(dk):
                     extracted_data[dk] = dv
-                elif extracted_data.get(dk) and str(extracted_data.get(dk)).lower() in ("null", "none", "-", "tidak disebutkan"):
+                elif str(extracted_data.get(dk)).lower() in ("null", "none", "-", "tidak disebutkan"):
                     extracted_data[dk] = dv
 
     # 2. TERAPKAN VALIDASI, SANITASI & AKUMULASI KE REDIS SLOTS (Accumulative Merge)
@@ -875,10 +893,9 @@ def process_slot_filling_redis(
         + summary_lines
         + chr(10) * 2
         + (
-            "Silakan klik tombol **Buat Surat Custom** di bawah agar surat segera disusun. "
-            "Surat pribadi ini tidak dikirim ke dosen dan tidak perlu persetujuan."
+            "ASURA langsung menyusun surat Anda secara otomatis."
             if str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
-            else "Silakan klik tombol **Buat & Terbitkan Surat** di bawah agar draf surat segera disusun dan diterbitkan secara otomatis."
+            else "ASURA langsung menyusun draf resmi dan menerbitkan surat Anda secara otomatis."
         )
     )
 

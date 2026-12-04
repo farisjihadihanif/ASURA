@@ -15,7 +15,7 @@ export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const [nipNim, setNipNim] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -27,11 +27,11 @@ export const LoginPage: React.FC = () => {
     setError("");
     setLoading(true);
     try {
-      const loggedUser = await login(nipNim.trim(), password);
+      const loggedUser = await login(identifier.trim(), password);
       navigate(loggedUser.role === "ADMIN" ? "/admin" : loggedUser.role === "LECTURER" ? "/approvals" : "/chat", { replace: true });
     } catch (err) {
       setError(
-        extractErrorMessage(err, "NIM/NIP atau kata sandi tidak valid."),
+        extractErrorMessage(err, "Email/username atau kata sandi tidak valid."),
       );
     } finally {
       setLoading(false);
@@ -69,7 +69,7 @@ export const LoginPage: React.FC = () => {
                     onClick={() => void switchAccount(a.id)}
                     className="px-3 py-1.5 rounded-full border border-[#eadfd7] bg-[#fbf5f0] text-xs font-semibold text-[#27211e] hover:border-[#d76b3e] cursor-pointer"
                   >
-                    {a.nama} <span className="text-[#857870] font-medium">({a.user.email || a.user.nip_nim || a.user.phone || a.role})</span>
+                    {a.nama} <span className="text-[#857870] font-medium">({a.user.email || (a.user.username ? `@${a.user.username}` : a.user.role)})</span>
                   </button>
                 ))}
               </div>
@@ -77,7 +77,7 @@ export const LoginPage: React.FC = () => {
           )}
           <div>
             <label htmlFor="login-identifier" className="block text-xs font-bold text-[#27211e] mb-1.5">
-              NIM / NIP
+              Email atau Username
             </label>
             <div className="relative">
               <UserIcon className="w-4 h-4 text-[#857870] absolute left-3.5 top-3" />
@@ -90,9 +90,9 @@ export const LoginPage: React.FC = () => {
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                value={nipNim}
-                onChange={(e) => setNipNim(e.target.value)}
-                placeholder="NIM atau NIP"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="nama@email.com atau username"
                 className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-[#eadfd7] bg-[#fffdfa] text-[#27211e] focus:outline-none focus:border-[#d76b3e]"
               />
             </div>

@@ -17,10 +17,17 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Student, User
+from .otp_delivery import OtpDeliveryUnavailable
+from .otp_registration import issue_google_registration_otp
+from .provenance import is_unusable_password
 from .student_status import (
     StudentStatusProviderUnavailable,
+    can_access_campus_documents,
+    ensure_student_profile,
+    is_uin_student_email,
     resolve_student_status,
 )
+from .username_utils import generate_unique_username
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +50,11 @@ def _cache_key(prefix: str, value: str) -> str:
 
 
 def _pkce_challenge(verifier: str) -> str:
-    return base64.urlsafe_b64encode(
-        hashlib.sha256(verifier.encode("ascii")).digest()
-    ).rstrip(b"=").decode("ascii")
+    return (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
 
 
 def _desktop_redirect(state: str, *, ticket: str | None = None, error: str | None = None):
@@ -70,10 +79,24 @@ def _oauth_configured() -> bool:
     )
 
 
-def _frontend_redirect(error: str | None = None, tokens: tuple[str, str] | None = None):
+def _frontend_redirect(
+    error: str | None = None,
+    tokens: tuple[str, str] | None = None,
+    otp_challenge: dict | None = None,
+):
     target = str(settings.GOOGLE_OAUTH_FRONTEND_URL).strip()
     if error:
         return redirect(f"{target}?error={error}")
+    if otp_challenge:
+        fragment = urlencode(
+            {
+                "otp_challenge": otp_challenge["challenge_id"],
+                "email": otp_challenge["email"],
+                "role": otp_challenge["role"],
+                "expires_in": str(otp_challenge["expires_in"]),
+            }
+        )
+        return redirect(f"{target}#{fragment}")
     access, refresh = tokens or ("", "")
     return redirect(f"{target}#access={access}&refresh={refresh}")
 
@@ -120,7 +143,82 @@ def _verified_google_claims(*, id_token: str, nonce: str) -> dict:
     return claims
 
 
-def _get_or_create_google_user(claims: dict) -> User:
+def _finalize_existing_google_user(user: User, *, google_sub: str, email: str, name: str) -> User:
+    if not user.is_active:
+        raise ValueError("This ASURA account is inactive.")
+
+    update_fields = []
+    if not user.google_sub:
+        user.google_sub = google_sub
+        update_fields.append("google_sub")
+    if not user.nama and name:
+        user.nama = name
+        update_fields.append("nama")
+    if email and (user.email or "").lower() != email:
+        if not User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
+            user.email = email
+            update_fields.append("email")
+    if not user.username:
+        user.username = generate_unique_username(
+            email=email or user.email or "",
+            name=user.nama or name or "user",
+            exclude_user_id=user.pk,
+        )
+        update_fields.append("username")
+
+    if is_uin_student_email(email) and user.role not in {"ADMIN", "LECTURER"}:
+        if user.role != "STUDENT":
+            user.role = "STUDENT"
+            update_fields.append("role")
+        if not user.student_email_verified:
+            user.student_email_verified = True
+            update_fields.append("student_email_verified")
+
+    if update_fields:
+        user.save(update_fields=update_fields)
+
+    if user.role == "STUDENT":
+        ensure_student_profile(user)
+
+    student_status = None
+    if user.student_email_verified and getattr(settings, "STUDENT_STATUS_PROVIDER", ""):
+        try:
+            student_status = resolve_student_status(google_sub=google_sub, email=email)
+        except StudentStatusProviderUnavailable:
+            logger.info("Academic status provider is unavailable during Google sign-in.")
+        except Exception:
+            logger.exception("Student-status provider failed during Google sign-in.")
+
+    if student_status and student_status.verified:
+        student = (
+            Student.objects.filter(nim=student_status.nim)
+            .select_related("user", "prodi", "fakultas")
+            .first()
+        )
+        another_profile = Student.objects.filter(user=user).exclude(nim=student_status.nim).exists()
+        linked_to_other_google_account = bool(
+            student
+            and student.user_id != user.pk
+            and student.user.google_sub
+            and student.user.google_sub != google_sub
+        )
+        profile_matches = bool(
+            student
+            and student.prodi.nama_prodi == student_status.prodi
+            and student.fakultas.nama_fakultas == student_status.fakultas
+        )
+        if student and profile_matches and not another_profile and not linked_to_other_google_account:
+            student.user = user
+            student.save(update_fields=["user"])
+            user.role = "STUDENT"
+            user.nama = student_status.nama
+            user.save(update_fields=["role", "nama"])
+
+    return user
+
+
+def _find_existing_google_user(claims: dict) -> User | None:
+    """Cari akun yang sudah terdaftar & terverifikasi di ASURA. Kembalikan None bila akun baru (wajib OTP)."""
     google_sub = claims["sub"]
     email = claims["email"].strip().lower()
     name = str(claims.get("name") or email.split("@", 1)[0]).strip()[:255]
@@ -136,65 +234,38 @@ def _get_or_create_google_user(claims: dict) -> User:
                 and matching_email_users[0].google_sub in (None, "", google_sub)
             ):
                 user = matching_email_users[0]
-                user.google_sub = google_sub
-                if not user.nama:
-                    user.nama = name or "Pengguna Google"
-                user.email = email
-                user.save(update_fields=["google_sub", "nama", "email"])
             else:
-                user = User.objects.create(
-                    id=secrets.token_urlsafe(24),
-                    nama=name or "Pengguna Google",
-                    password="!",
-                    nip_nim=None,
-                    role="GENERAL",
-                    email=email,
-                    google_sub=google_sub,
-                    account_origin=User.AccountOrigin.APP_REGISTRATION,
-                )
-        else:
-            user.nama = name or user.nama
-            user.email = email
-            if not user.is_active:
-                raise ValueError("This ASURA account is inactive.")
-            user.save(update_fields=["nama", "email"])
+                return None
 
-        if not user.is_active:
-            raise ValueError("This ASURA account is inactive.")
+        return _finalize_existing_google_user(user, google_sub=google_sub, email=email, name=name)
 
-        student_status = None
-        if user.student_email_verified:
-            try:
-                student_status = resolve_student_status(google_sub=google_sub, email=email)
-            except StudentStatusProviderUnavailable:
-                logger.info("Academic status provider is unavailable during Google sign-in.")
-            except Exception:
-                logger.exception("Student-status provider failed during Google sign-in.")
 
-        if student_status and student_status.verified:
-            student = (
-                Student.objects.filter(nim=student_status.nim)
-                .select_related("user", "prodi", "fakultas")
-                .first()
-            )
-            another_profile = Student.objects.filter(user=user).exclude(nim=student_status.nim).exists()
-            linked_to_other_google_account = bool(
-                student
-                and student.user_id != user.pk
-                and student.user.google_sub
-                and student.user.google_sub != google_sub
-            )
-            profile_matches = bool(
-                student
-                and student.prodi.nama_prodi == student_status.prodi
-                and student.fakultas.nama_fakultas == student_status.fakultas
-            )
-            if student and profile_matches and not another_profile and not linked_to_other_google_account:
-                student.user = user
-                student.save(update_fields=["user"])
-                user.role = "STUDENT"
-                user.nama = student_status.nama
-                user.save(update_fields=["role", "nama"])
+def _get_or_create_google_user(claims: dict) -> User:
+    """Helper kompatibilitas untuk pengujian atau pembuatan akun Google langsung."""
+    existing = _find_existing_google_user(claims)
+    if existing is not None:
+        return existing
+
+    google_sub = claims["sub"]
+    email = claims["email"].strip().lower()
+    name = str(claims.get("name") or email.split("@", 1)[0]).strip()[:255]
+    is_uin = is_uin_student_email(email)
+
+    with transaction.atomic():
+        user = User.objects.create(
+            id=secrets.token_urlsafe(24),
+            nama=name or "Pengguna Google",
+            username=generate_unique_username(email=email, name=name or "user"),
+            password="!",
+            nip_nim=None,
+            role="STUDENT" if is_uin else "GENERAL",
+            email=email,
+            google_sub=google_sub,
+            student_email_verified=is_uin,
+            account_origin=User.AccountOrigin.APP_REGISTRATION,
+        )
+        if is_uin:
+            ensure_student_profile(user)
     return user
 
 
@@ -222,12 +293,7 @@ class GoogleLoginAPIView(APIView):
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
-        import base64
-        import hashlib
-
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode("ascii")).digest()
-        ).rstrip(b"=").decode("ascii")
+        challenge = _pkce_challenge(verifier)
         request.session[OAUTH_STATE_SESSION_KEY] = {
             "state": state,
             "nonce": nonce,
@@ -281,16 +347,31 @@ class GoogleCallbackAPIView(APIView):
             claims = _verified_google_claims(id_token=id_token, nonce=stored["nonce"])
 
             failure_stage = "account_linking"
-            user = _get_or_create_google_user(claims)
+            user = _find_existing_google_user(claims)
+            if user is None:
+                # Pendaftar baru lewat Google tetap wajib verifikasi OTP 6 digit
+                failure_stage = "otp_delivery"
+                otp_challenge = issue_google_registration_otp(
+                    google_sub=claims["sub"],
+                    email=claims["email"],
+                    name=str(claims.get("name") or ""),
+                )
+                request.session.cycle_key()
+                return _frontend_redirect(otp_challenge=otp_challenge)
+
             request.session.cycle_key()
             return _frontend_redirect(tokens=_token_pair(user))
+        except OtpDeliveryUnavailable:
+            logger.exception("Google OAuth OTP delivery failed.")
+            return _frontend_redirect(error="oauth_otp_delivery_failed")
         except Exception:
             error_code = {
                 "token_exchange": "oauth_token_exchange_failed",
                 "identity_verification": "oauth_identity_invalid",
                 "account_linking": "oauth_account_failed",
+                "otp_delivery": "oauth_otp_delivery_failed",
             }[failure_stage]
-            logger.error(
+            logger.exception(
                 "Google OAuth callback failed at stage=%s; returning %s.",
                 failure_stage,
                 error_code,
@@ -338,7 +419,7 @@ class GoogleDesktopLoginStartAPIView(APIView):
             if cache.get(flow_key) != flow:
                 raise RuntimeError("OAuth cache unavailable")
         except Exception:
-            logger.error("Desktop Google OAuth could not store its temporary state.")
+            logger.exception("Desktop Google OAuth could not store its temporary state.")
             return Response(
                 {"status": "error", "message": "Login Google sementara tidak tersedia."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -384,7 +465,7 @@ class GoogleDesktopCallbackAPIView(APIView):
                 return _desktop_redirect(state=state, error="oauth_state_invalid")
             cache.delete(flow_key)
         except Exception:
-            logger.error("Desktop Google OAuth could not read temporary state.")
+            logger.exception("Desktop Google OAuth could not read temporary state.")
             return _desktop_redirect(state=state, error="oauth_unavailable")
 
         if request.query_params.get("error"):
@@ -403,12 +484,26 @@ class GoogleDesktopCallbackAPIView(APIView):
             failure_stage = "identity_verification"
             claims = _verified_google_claims(id_token=id_token, nonce=flow["nonce"])
             failure_stage = "account_linking"
-            user = _get_or_create_google_user(claims)
+            user = _find_existing_google_user(claims)
+
             ticket = secrets.token_urlsafe(32)
-            ticket_record = {
-                "user_id": user.pk,
-                "desktop_challenge": flow["desktop_challenge"],
-            }
+            if user is not None:
+                ticket_record = {
+                    "mode": "login",
+                    "user_id": user.pk,
+                    "desktop_challenge": flow["desktop_challenge"],
+                }
+            else:
+                ticket_record = {
+                    "mode": "google_otp",
+                    "claims": {
+                        "sub": claims["sub"],
+                        "email": claims["email"].strip().lower(),
+                        "name": str(claims.get("name") or "").strip()[:255],
+                    },
+                    "desktop_challenge": flow["desktop_challenge"],
+                }
+
             ticket_key = _cache_key("desktop-ticket", ticket)
             cache.set(ticket_key, ticket_record, timeout=DESKTOP_OAUTH_TICKET_TTL)
             if cache.get(ticket_key) != ticket_record:
@@ -420,7 +515,7 @@ class GoogleDesktopCallbackAPIView(APIView):
                 "identity_verification": "oauth_identity_invalid",
                 "account_linking": "oauth_account_failed",
             }[failure_stage]
-            logger.error(
+            logger.exception(
                 "Desktop Google OAuth failed at stage=%s; returning %s.",
                 failure_stage,
                 error_code,
@@ -466,16 +561,37 @@ class GoogleDesktopTicketExchangeAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             cache.delete(ticket_key)
+
+            if ticket_record.get("mode") == "google_otp":
+                claims = ticket_record.get("claims") or {}
+                otp_challenge = issue_google_registration_otp(
+                    google_sub=claims.get("sub", ""),
+                    email=claims.get("email", ""),
+                    name=claims.get("name", ""),
+                )
+                return Response(
+                    {
+                        "otp_required": True,
+                        **otp_challenge,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
             user = User.objects.get(pk=ticket_record["user_id"])
             if not user.is_active:
                 raise User.DoesNotExist
+        except OtpDeliveryUnavailable as exc:
+            return Response(
+                {"status": "error", "message": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except User.DoesNotExist:
             return Response(
                 {"status": "error", "message": "Akun login tidak lagi tersedia."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except Exception:
-            logger.error("Desktop Google OAuth ticket exchange failed.")
+            logger.exception("Desktop Google OAuth ticket exchange failed.")
             return Response(
                 {"status": "error", "message": "Login Google sementara tidak tersedia."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -490,18 +606,16 @@ class GoogleDesktopTicketExchangeAPIView(APIView):
                 "user": {
                     "id": user.pk,
                     "nama": user.nama,
+                    "username": user.username or "",
                     "nip_nim": user.nip_nim,
                     "role": user.role,
                     "email": user.email,
                     "phone": user.phone or "",
+                    "avatar_url": user.avatar_url or "",
+                    "google_linked": bool(user.google_sub),
+                    "has_password": not is_unusable_password(user.password),
                     "student_email_verified": user.student_email_verified,
-                    "campus_documents_enabled": bool(
-                        user.role == "STUDENT"
-                        and user.student_email_verified
-                        and user.google_sub
-                        and Student.objects.filter(user=user).exists()
-                        and getattr(settings, "STUDENT_STATUS_PROVIDER", "")
-                    ),
+                    "campus_documents_enabled": can_access_campus_documents(user),
                 },
             }
         )

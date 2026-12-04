@@ -49,6 +49,15 @@ export const StudentChatPage: React.FC = () => {
   const { threadId } = useParams<{ threadId?: string }>();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('asura_sidebar_width'));
+      return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 270;
+    } catch {
+      return 270;
+    }
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [suratTypes, setSuratTypes] = useState<SuratType[]>([]);
   const [threads, setThreads] = useState<ChatThreadItem[]>([]);
@@ -68,23 +77,53 @@ export const StudentChatPage: React.FC = () => {
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pollInFlightRef = useRef(false);
   const canSubmitNow = Boolean(
     isReadyToDraft &&
       detectedIntent &&
-      (!latestRequest || ['FAILED', 'REJECTED'].includes(latestRequest.status))
+      (!latestRequest ||
+        latestRequest.kode_surat !== detectedIntent ||
+        ['FAILED', 'REJECTED'].includes(latestRequest.status))
   );
-  const loadSidebarData = useCallback(async () => {
+
+  // Drag-to-resize desktop sidebar (200px - 420px) + persistensi localStorage
+  useEffect(() => {
+    if (!resizingSidebar) return;
+    const onMove = (e: MouseEvent) => {
+      const next = Math.min(420, Math.max(200, e.clientX));
+      setSidebarWidth(next);
+    };
+    const onUp = () => setResizingSidebar(false);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingSidebar]);
+
+  useEffect(() => {
     try {
-      const [typesList, threadsList] = await Promise.all([
-        suratService.getSuratTypes(),
-        suratService.getChatThreads(),
-      ]);
-      setSuratTypes(typesList);
-      setThreads(threadsList);
+      localStorage.setItem('asura_sidebar_width', String(sidebarWidth));
+    } catch {
+      // Abaikan bila localStorage tidak tersedia
+    }
+  }, [sidebarWidth]);
+
+  const loadThreadsOnly = useCallback(async () => {
+    try {
+      setThreads(await suratService.getChatThreads());
     } catch {
       // Abaikan error sementara
     }
   }, []);
+  const loadSidebarData = useCallback(async () => {
+    await loadThreadsOnly();
+  }, [loadThreadsOnly]);
   const loadThreadDetail = useCallback(async (tid: string) => {
     try {
       const detail = await suratService.getChatSession(tid);
@@ -100,9 +139,18 @@ export const StudentChatPage: React.FC = () => {
       // Thread tidak ditemukan
     }
   }, []);
+  // Katalog jenis surat statis: cukup dimuat 1 kali saat halaman dibuka
   useEffect(() => {
-    void loadSidebarData();
-  }, [loadSidebarData]);
+    let mounted = true;
+    void Promise.all([suratService.getSuratTypes(), suratService.getChatThreads()])
+      .then(([typesList, threadsList]) => {
+        if (!mounted) return;
+        setSuratTypes(typesList);
+        setThreads(threadsList);
+      })
+      .catch(() => undefined);
+    return () => { mounted = false; };
+  }, []);
   useEffect(() => {
     setActiveThreadId(threadId);
     if (threadId) {
@@ -117,20 +165,29 @@ export const StudentChatPage: React.FC = () => {
       setLatestRequest(null);
     }
   }, [threadId, loadThreadDetail]);
-  // Sinkron realtime lintas perangkat (web <-> desktop): polling thread aktif, daftar riwayat, dan saat jendela kembali fokus
+  const isSuratProcessing = Boolean(
+    latestRequest && ['SUBMITTED', 'PENDING_APPROVAL', 'IN_REVIEW'].includes(latestRequest.status)
+  );
   useEffect(() => {
-    const tick = () => {
-      if (document.hidden || sending) return;
-      if (activeThreadId) void loadThreadDetail(activeThreadId);
-      void loadSidebarData();
+    const intervalMs = isSuratProcessing ? 2000 : 12000;
+    const tick = async () => {
+      if (document.hidden || sending || pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      try {
+        if (activeThreadId) await loadThreadDetail(activeThreadId);
+        if (!isSuratProcessing) await loadThreadsOnly();
+      } finally {
+        pollInFlightRef.current = false;
+      }
     };
-    const timer = window.setInterval(tick, 3000);
-    window.addEventListener('focus', tick);
+    const timer = window.setInterval(() => void tick(), intervalMs);
+    const onFocus = () => void tick();
+    window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener('focus', tick);
+      window.removeEventListener('focus', onFocus);
     };
-  }, [activeThreadId, sending, loadThreadDetail, loadSidebarData]);
+  }, [activeThreadId, sending, isSuratProcessing, loadThreadDetail, loadThreadsOnly]);
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending, latestRequest, canSubmitNow]);
@@ -210,8 +267,12 @@ export const StudentChatPage: React.FC = () => {
         timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, optimisticUserMsg]);
-      await suratService.sendChatMessage(targetThreadId, textToSend, currentFiles);
-      await Promise.all([loadThreadDetail(targetThreadId), loadSidebarData()]);
+      const chatRes = await suratService.sendChatMessage(targetThreadId, textToSend, currentFiles);
+      if (chatRes?.latest_surat_request) {
+        setLatestRequest(chatRes.latest_surat_request);
+        setIsReadyToDraft(false);
+      }
+      await Promise.all([loadThreadDetail(targetThreadId), loadThreadsOnly()]);
     } catch (err) {
       setPersistentError(extractErrorMessage(err, 'Maaf, pesan gagal diproses oleh ASURA.'));
     } finally {
@@ -233,8 +294,9 @@ export const StudentChatPage: React.FC = () => {
   return (
     <div className="h-screen flex bg-[#fffdfa] text-[#27211e] overflow-hidden">
       {sidebarOpen && (
-        <div className="hidden lg:block h-full shrink-0">
+        <div className="hidden lg:flex h-full shrink-0 relative">
           <StudentSidebar
+            width={sidebarWidth}
             user={user}
             suratTypes={suratTypes}
             threads={threads}
@@ -250,6 +312,25 @@ export const StudentChatPage: React.FC = () => {
             onBackToLecturerDashboard={
               user.role === 'LECTURER' ? () => navigate('/approvals') : undefined
             }
+          />
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Ubah lebar sidebar (geser atau klik ganda untuk reset)"
+            tabIndex={0}
+            title="Geser untuk mengubah lebar sidebar · Klik ganda untuk reset"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setResizingSidebar(true);
+            }}
+            onDoubleClick={() => setSidebarWidth(270)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') setSidebarWidth((w) => Math.max(200, w - 16));
+              if (e.key === 'ArrowRight') setSidebarWidth((w) => Math.min(420, w + 16));
+            }}
+            className={`w-1.5 -ml-0.5 cursor-col-resize transition-colors focus-visible:outline-none focus-visible:bg-[#d76b3e] ${
+              resizingSidebar ? 'bg-[#d76b3e]' : 'bg-transparent hover:bg-[#d76b3e]/50'
+            }`}
           />
         </div>
       )}
@@ -338,7 +419,7 @@ export const StudentChatPage: React.FC = () => {
                   </h3>
                   <p className="text-xs text-[#857870] mt-1.5 max-w-md mx-auto leading-relaxed">
                     {canRequestCampusDocs
-                      ? 'Ceritakan surat kampus yang kamu butuhkan. ASURA akan mengumpulkan detail, memeriksa status akademik terkini, dan memproses permohonan sesuai alur persetujuan yang berlaku.'
+                      ? 'Ceritakan surat kampus yang kamu butuhkan. ASURA akan mengumpulkan detail, memeriksa kelayakan akademik terkini, dan menerbitkan surat Anda secara otomatis.'
                       : 'Ceritakan surat yang ingin dibuat.'}
                     {' '}Setelah terbit, kamu bisa mengunduh PDF, mengirimnya ke email, atau mencetaknya.
                   </p>
@@ -547,7 +628,7 @@ export const StudentChatPage: React.FC = () => {
               </button>
             </form>
             <p className="text-center text-[10px] text-[#857870] mt-2">
-              ASURA menyusun draf dengan AI. Surat kampus mengikuti persetujuan dan verifikasi status akademik yang berlaku.
+              ASURA menyusun draf dengan AI dan memverifikasi kelayakan akademik secara otomatis.
             </p>
           </div>
         </div>

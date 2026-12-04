@@ -16,6 +16,7 @@ export const RegisterPage: React.FC = () => {
   const [role, setRole] = useState<RegistrationRole>("GENERAL");
   const [channel, setChannel] = useState<RegistrationChannel>("email");
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [destination, setDestination] = useState("");
   const [code, setCode] = useState("");
   const [challengeId, setChallengeId] = useState("");
@@ -34,6 +35,7 @@ export const RegisterPage: React.FC = () => {
         role,
         channel: role === "STUDENT" ? "email" : channel,
         name: name.trim(),
+        username: username.trim() || undefined,
         destination: destination.trim(),
       });
       setChallengeId(challenge.challenge_id);
@@ -155,6 +157,28 @@ export const RegisterPage: React.FC = () => {
               </div>
 
               <div>
+                <label htmlFor="registration-username" className="mb-1.5 block text-sm font-semibold text-[#27211e]">
+                  Username <span className="text-xs font-normal text-[#857870]">(opsional)</span>
+                </label>
+                <input
+                  id="registration-username"
+                  name="username"
+                  className={inputCls}
+                  autoComplete="username"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={50}
+                  placeholder="contoh: faris.lubis (dipakai untuk login selain email)"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                />
+                <p className="mt-1 text-xs text-[#62564f]">
+                  Kosongkan untuk dibuat otomatis. Nanti bisa diubah di Pengaturan.
+                </p>
+              </div>
+
+              <div>
                 <label htmlFor="registration-destination" className="mb-1.5 block text-sm font-semibold text-[#27211e]">
                   {role === "STUDENT" || channel === "email" ? "Email" : "Nomor HP"}
                 </label>
@@ -175,7 +199,7 @@ export const RegisterPage: React.FC = () => {
                 />
                 {role === "STUDENT" && (
                   <p className="mt-1.5 text-xs leading-5 text-[#62564f]">
-                    Email harus menggunakan domain persis <strong>student.uin-suka.ac.id</strong>. Verifikasi email menentukan kategori akun, bukan status akademik aktif atau kelayakan surat.
+                    Email harus menggunakan domain persis <strong>student.uin-suka.ac.id</strong>. Verifikasi OTP otomatis membuka akses penuh fitur surat kampus ASURA.
                   </p>
                 )}
               </div>

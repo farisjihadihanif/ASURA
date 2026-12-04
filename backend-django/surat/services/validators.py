@@ -1,15 +1,25 @@
 import inspect
 from rest_framework import serializers
-from .eligibility import HABIS_TEORI_MIN_SKS
 from .helpers import (
-    validate_payment_status,
-    validate_active_status,
-    verify_ethical_policy,
-    verify_scholarship_eligibility,
+    LULUS_MIN_SKS,
+    MAGANG_MIN_SEMESTER,
+    MAGANG_MIN_SKS,
+    PKL_MIN_SEMESTER,
+    PKL_MIN_SKS,
+    STUDI_PENDAHULUAN_MIN_SEMESTER,
+    STUDI_PENDAHULUAN_MIN_SKS,
+    TA_MIN_SEMESTER,
+    TA_MIN_SKS,
     check_active_scholarship_status,
+    validate_active_status,
+    validate_payment_status,
+    verify_ethical_policy,
+    verify_habis_teori,
     verify_internship_semester_and_credits,
     verify_observation_course_enrolled,
+    verify_scholarship_eligibility,
     verify_semester_and_credits,
+    verify_thesis_krs_status,
 )
 
 
@@ -24,7 +34,6 @@ def validate_global_requirement(student_data):
 
 
 def validate_sk_mk(student_data, payload=None):
-    # Status aktif dan pembayaran UKT sudah diverifikasi oleh validate_global_requirement.
     pass
 
 
@@ -40,12 +49,10 @@ def validate_sk_bb(student_data):
         raise serializers.ValidationError(msg)
 
 
-def validate_sk_ht(student_data):
-    sks = int(student_data.get("total_sks_lulus", 0) or 0)
-    if sks < HABIS_TEORI_MIN_SKS:
-        raise serializers.ValidationError(
-            f"Pengajuan ditolak: Total SKS lulus ({sks}) belum memenuhi syarat minimal ({HABIS_TEORI_MIN_SKS} SKS)."
-        )
+def validate_sk_ht(student_data, payload=None, student_courses_data=None):
+    is_valid, msg = verify_habis_teori(student_data, student_courses_data)
+    if not is_valid:
+        raise serializers.ValidationError(msg)
 
 
 def validate_sk_tb(student_data):
@@ -55,14 +62,27 @@ def validate_sk_tb(student_data):
 
 
 def validate_sk_ps(student_data, payload=None):
-    pass
+    is_valid, msg = verify_semester_and_credits(student_data, minimum_sks=0, minimum_semester=2)
+    if not is_valid:
+        raise serializers.ValidationError(msg)
+    is_valid, msg = verify_ethical_policy(student_data)
+    if not is_valid:
+        raise serializers.ValidationError(msg)
 
 
 def validate_sk_ll(student_data):
-    status_akademik = str(student_data.get("status_akademik", "") or "").upper()
+    status_akademik = str(student_data.get("status_akademik", "") or "").strip().upper()
     if status_akademik != "LULUS":
         raise serializers.ValidationError(
             "Pengajuan ditolak: Data kelulusan/yudisium belum berstatus LULUS di sistem."
+        )
+    is_paid, msg = validate_payment_status(student_data)
+    if not is_paid:
+        raise serializers.ValidationError(msg)
+    sks = int(student_data.get("total_sks_lulus", 0) or 0)
+    if sks < LULUS_MIN_SKS:
+        raise serializers.ValidationError(
+            f"Pengajuan ditolak: Total SKS lulus ({sks}) belum memenuhi syarat kelulusan ({LULUS_MIN_SKS} SKS)."
         )
 
 
@@ -73,7 +93,9 @@ def validate_si_tl(student_data, payload=None):
 
 
 def validate_si_pkl(student_data, payload=None):
-    is_valid, msg = verify_semester_and_credits(student_data, minimum_sks=60, minimum_semester=5)
+    is_valid, msg = verify_semester_and_credits(
+        student_data, minimum_sks=PKL_MIN_SKS, minimum_semester=PKL_MIN_SEMESTER
+    )
     if not is_valid:
         raise serializers.ValidationError(msg)
 
@@ -83,7 +105,9 @@ def validate_si_pkl(student_data, payload=None):
 
 
 def validate_si_mag(student_data):
-    is_valid, msg = verify_internship_semester_and_credits(student_data)
+    is_valid, msg = verify_internship_semester_and_credits(
+        student_data, minimum_sks=MAGANG_MIN_SKS, minimum_semester=MAGANG_MIN_SEMESTER
+    )
     if not is_valid:
         raise serializers.ValidationError(msg)
 
@@ -110,13 +134,27 @@ def validate_si_pmk(student_data, payload=None, student_courses_data=None):
 
 
 def validate_si_sp(student_data, payload=None):
+    is_valid, msg = verify_semester_and_credits(
+        student_data,
+        minimum_sks=STUDI_PENDAHULUAN_MIN_SKS,
+        minimum_semester=STUDI_PENDAHULUAN_MIN_SEMESTER,
+    )
+    if not is_valid:
+        raise serializers.ValidationError(msg)
+
     is_valid, msg = verify_ethical_policy(student_data)
     if not is_valid:
         raise serializers.ValidationError(msg)
 
 
-def validate_si_pta(student_data, payload=None):
-    is_valid, msg = verify_semester_and_credits(student_data, minimum_sks=80, minimum_semester=7)
+def validate_si_pta(student_data, payload=None, student_courses_data=None):
+    is_valid, msg = verify_semester_and_credits(
+        student_data, minimum_sks=TA_MIN_SKS, minimum_semester=TA_MIN_SEMESTER
+    )
+    if not is_valid:
+        raise serializers.ValidationError(msg)
+
+    is_valid, msg = verify_thesis_krs_status(student_data, student_courses_data)
     if not is_valid:
         raise serializers.ValidationError(msg)
 
@@ -132,11 +170,11 @@ def validate_sr_pnl(student_data, payload=None):
 
 
 def validate_sr_bea(student_data, payload=None):
-    is_valid, msg = verify_scholarship_eligibility(student_data)
+    is_valid, msg = check_active_scholarship_status(student_data)
     if not is_valid:
         raise serializers.ValidationError(msg)
 
-    is_valid, msg = check_active_scholarship_status(student_data)
+    is_valid, msg = verify_scholarship_eligibility(student_data)
     if not is_valid:
         raise serializers.ValidationError(msg)
 
@@ -161,8 +199,8 @@ SURAT_VALIDATORS = {
 
 
 def _normalize_courses_data(student_data, courses_data):
-    """Menormalisasi courses_data agar toleran terhadap None dan field DB ('student_id', 'course_id')."""
-    if not isinstance(courses_data, list):
+    """Menormalisasi courses_data agar toleran terhadap tuple, None, dan field DB."""
+    if not isinstance(courses_data, (list, tuple)):
         return []
     default_nim = student_data.get("nim", "") if isinstance(student_data, dict) else ""
     normalized = []
@@ -182,26 +220,21 @@ def run_validators(kode_surat, student_data, payload, student_courses_data=None)
     """Fungsi orkestrator utama untuk menjalankan global dan specific check."""
     kode = str(kode_surat or "").strip().upper()
 
-    # Surat pribadi/custom tidak terikat validasi akademik kampus
     if kode.startswith("CUSTOM"):
         return
 
-    # Surat Keterangan Lulus diperuntukkan bagi mahasiswa berstatus LULUS, bukan AKTIF
     if kode == "SK-LL":
         validator_func = SURAT_VALIDATORS.get("SK-LL")
         if validator_func:
             validator_func(student_data)
         return
 
-    # 1. Jalankan validasi global terlebih dahulu
     validate_global_requirement(student_data)
 
-    # 2. Jalankan validasi spesifik berdasarkan jenis surat
     validator_func = SURAT_VALIDATORS.get(kode)
     if not validator_func:
         return
 
-    # Kompatibilitas dengan adapter di surat/agents/backend_bridge.py jika sudah dibungkus
     if getattr(validator_func, "_is_agent_adapted", False):
         validator_func(student_data, payload, student_courses_data)
         return

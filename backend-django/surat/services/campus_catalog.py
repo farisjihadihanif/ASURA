@@ -169,8 +169,17 @@ CAMPUS_SURAT_CATALOG: List[Dict[str, Any]] = [
 CATALOG_CODES = [item["kode_surat"] for item in CAMPUS_SURAT_CATALOG]
 
 
-def ensure_campus_surat_types() -> None:
+_CATALOG_SYNCED = False
+
+
+def ensure_campus_surat_types(force: bool = False) -> None:
+    global _CATALOG_SYNCED
     from surat.models import SuratType
+
+    if _CATALOG_SYNCED and not force:
+        if SuratType.objects.filter(kode_surat__in=CATALOG_CODES).count() == len(CATALOG_CODES):
+            return
+
     for item in CAMPUS_SURAT_CATALOG:
         SuratType.objects.update_or_create(
             kode_surat=item["kode_surat"],
@@ -181,3 +190,4 @@ def ensure_campus_surat_types() -> None:
                 "required_payload_fields": item["required_payload_fields"],
             },
         )
+    _CATALOG_SYNCED = True

@@ -18,24 +18,34 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   const closePopup = useCallback(() => setOpen(false), []);
   useDismiss(wrapRef, open, closePopup);
 
-  const loadNotifications = async () => {
+  const loadUnreadCount = useCallback(async () => {
+    if (document.hidden) return;
     try {
-      const [count, list] = await Promise.all([
-        suratService.getUnreadNotificationCount(),
-        suratService.getNotifications(),
-      ]);
-      setUnreadCount(count);
-      setItems(list);
+      setUnreadCount(await suratService.getUnreadNotificationCount());
     } catch {
       // Abaikan gangguan polling sementara
     }
-  };
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const list = await suratService.getNotifications();
+      setItems(list);
+      setUnreadCount(list.filter((n) => !n.is_read).length);
+    } catch {
+      // Abaikan gangguan polling sementara
+    }
+  }, []);
 
   useEffect(() => {
-    void loadNotifications();
-    const timer = window.setInterval(() => void loadNotifications(), 2500);
+    void loadUnreadCount();
+    const timer = window.setInterval(() => void loadUnreadCount(), 15000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [loadUnreadCount]);
+
+  useEffect(() => {
+    if (open) void loadNotifications();
+  }, [open, loadNotifications]);
 
   const handleReadAll = async () => {
     await suratService.markAllNotificationsRead();

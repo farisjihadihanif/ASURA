@@ -21,6 +21,7 @@ PERSONAL_METADATA_KEYS = {
     "nim",
     "nip_nim",
     "phone",
+    "username",
 }
 
 

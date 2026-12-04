@@ -25,6 +25,7 @@ interface StudentSidebarProps {
   onLogout: () => void;
   onCollapseSidebar?: () => void;
   onBackToLecturerDashboard?: () => void;
+  width?: number;
 }
 export const StudentSidebar: React.FC<StudentSidebarProps> = ({
   user,
@@ -38,9 +39,13 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
   onLogout,
   onCollapseSidebar,
   onBackToLecturerDashboard,
+  width,
 }) => {
   return (
-    <aside className="w-[270px] h-full bg-[#fbf5f0] text-[#27211e] flex flex-col border-r border-[#eadfd7] select-none">
+    <aside
+      style={width ? { width: `${width}px` } : undefined}
+      className={`${width ? "" : "w-[270px]"} h-full bg-[#fbf5f0] text-[#27211e] flex flex-col border-r border-[#eadfd7] select-none`}
+    >
       <div className="px-4 pt-4 pb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#d76b3e]" />
@@ -146,9 +151,17 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
       </div>
       <div className="p-4 border-t border-[#eadfd7] space-y-2.5">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full bg-[#d76b3e] text-white font-bold text-xs flex items-center justify-center shrink-0">
-            {user.nama?.charAt(0)?.toUpperCase() || 'M'}
-          </div>
+          {user.avatar_url ? (
+            <img
+              src={user.avatar_url}
+              alt={user.nama}
+              className="w-8 h-8 rounded-full object-cover border border-[#eadfd7] shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-[#d76b3e] text-white font-bold text-xs flex items-center justify-center shrink-0">
+              {user.nama?.charAt(0)?.toUpperCase() || 'M'}
+            </div>
+          )}
           <div className="min-w-0">
             <p className="text-xs font-bold text-[#27211e] truncate">{user.nama}</p>
             <p className="text-[10px] font-semibold uppercase tracking-wider text-[#857870] truncate">

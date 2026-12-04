@@ -15,6 +15,9 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Student, User
+from .provenance import is_unusable_password
+from .student_status import can_access_campus_documents, ensure_student_profile, is_uin_student_email
+from .username_utils import generate_unique_username, normalize_and_validate_username
 from .otp_delivery import OtpDeliveryUnavailable, send_registration_otp
 
 OTP_TTL_SECONDS = 300
@@ -49,18 +52,16 @@ def _user_payload(user: User) -> dict:
     return {
         "id": user.pk,
         "nama": user.nama,
+        "username": user.username or "",
         "nip_nim": user.nip_nim or "",
         "role": user.role,
         "email": user.email,
         "phone": user.phone or "",
+        "avatar_url": user.avatar_url or "",
+        "google_linked": bool(user.google_sub),
+        "has_password": not is_unusable_password(user.password),
         "student_email_verified": user.student_email_verified,
-        "campus_documents_enabled": bool(
-            user.role == "STUDENT"
-            and user.student_email_verified
-            and user.google_sub
-            and Student.objects.filter(user=user).exists()
-            and getattr(settings, "STUDENT_STATUS_PROVIDER", "")
-        ),
+        "campus_documents_enabled": can_access_campus_documents(user),
     }
 
 
@@ -80,6 +81,44 @@ def _token_response(user: User) -> Response:
     )
 
 
+
+
+def issue_google_registration_otp(*, google_sub: str, email: str, name: str) -> dict:
+    """Buat dan kirim challenge OTP 6 digit untuk pendaftar baru yang masuk via Google."""
+    clean_email = str(email or "").strip().lower()
+    clean_name = str(name or clean_email.split("@", 1)[0]).strip()[:255] or "Pengguna ASURA"
+    role = "STUDENT" if is_uin_student_email(clean_email) else "GENERAL"
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    send_registration_otp(channel="email", recipient=clean_email, code=code)
+
+    challenge_id = secrets.token_urlsafe(24)
+    cache.set(
+        f"asura:registration-otp:challenge:{challenge_id}",
+        {
+            "role": role,
+            "channel": "email",
+            "destination": clean_email,
+            "name": clean_name,
+            "username": None,
+            "google_sub": str(google_sub or "").strip() or None,
+            "digest": _otp_digest(challenge_id, code),
+            "attempts": 0,
+        },
+        timeout=OTP_TTL_SECONDS,
+    )
+    return {
+        "challenge_id": challenge_id,
+        "email": clean_email,
+        "name": clean_name,
+        "role": role,
+        "expires_in": OTP_TTL_SECONDS,
+        "message": (
+            f"Kode verifikasi OTP 6 digit telah dikirim ke {clean_email}. "
+            "Masukkan kode untuk mengaktifkan akun Google Anda."
+        ),
+    }
+
+
 class RegistrationOtpRequestAPIView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -88,6 +127,7 @@ class RegistrationOtpRequestAPIView(APIView):
         role = str(request.data.get("role") or "").strip().upper()
         channel = str(request.data.get("channel") or "").strip().lower()
         name = str(request.data.get("name") or "").strip()
+        raw_username = request.data.get("username")
         destination = str(request.data.get("destination") or "").strip()
 
         errors = {}
@@ -95,6 +135,9 @@ class RegistrationOtpRequestAPIView(APIView):
             errors["role"] = "Pilih jalur Umum atau Mahasiswa."
         if not name or len(name) > 255:
             errors["name"] = "Nama wajib diisi (maksimal 255 karakter)."
+        cleaned_username, username_err = normalize_and_validate_username(raw_username)
+        if username_err:
+            errors["username"] = username_err
         if channel not in {"email", "phone"} or (role == "STUDENT" and channel != "email"):
             errors["channel"] = "Mahasiswa harus memakai email student UIN."
         if channel == "email":
@@ -144,6 +187,7 @@ class RegistrationOtpRequestAPIView(APIView):
                 "channel": channel,
                 "destination": destination,
                 "name": name,
+                "username": cleaned_username,
                 "digest": _otp_digest(challenge_id, code),
                 "attempts": 0,
             },
@@ -236,14 +280,27 @@ class RegistrationOtpVerifyAPIView(APIView):
                         local_part = destination.rsplit("@", 1)[0]
                         if re.fullmatch(r"[0-9]{11}", local_part) and not User.objects.filter(nip_nim=local_part).exists():
                             nip_nim = local_part
+                    assigned_username = challenge.get("username")
+                    if assigned_username and User.objects.filter(username__iexact=assigned_username).exists():
+                        assigned_username = None
+                    if not assigned_username:
+                        assigned_username = generate_unique_username(
+                            email=destination if challenge["channel"] == "email" else "",
+                            name=challenge["name"],
+                        )
+                    pending_google_sub = str(challenge.get("google_sub") or "").strip() or None
+                    if pending_google_sub and User.objects.filter(google_sub=pending_google_sub).exists():
+                        pending_google_sub = None
                     user = User(
                         id=uuid.uuid4().hex,
                         nama=challenge["name"],
+                        username=assigned_username,
                         password="!" + secrets.token_urlsafe(32),
                         nip_nim=nip_nim,
                         role=role,
                         email=destination if challenge["channel"] == "email" else "",
                         phone=destination if challenge["channel"] == "phone" else None,
+                        google_sub=pending_google_sub,
                         student_email_verified=role == "STUDENT",
                         account_origin=User.AccountOrigin.APP_REGISTRATION,
                     )
@@ -259,6 +316,23 @@ class RegistrationOtpVerifyAPIView(APIView):
                     ):
                         user.nip_nim = local_part
                     user.save(update_fields=["role", "student_email_verified", "nip_nim"])
+                pending_google_sub = str(challenge.get("google_sub") or "").strip() or None
+                if (
+                    pending_google_sub
+                    and not user.google_sub
+                    and not User.objects.filter(google_sub=pending_google_sub).exclude(pk=user.pk).exists()
+                ):
+                    user.google_sub = pending_google_sub
+                    user.save(update_fields=["google_sub"])
+                if not user.username:
+                    user.username = generate_unique_username(
+                        email=user.email or "",
+                        name=user.nama,
+                        exclude_user_id=user.pk,
+                    )
+                    user.save(update_fields=["username"])
+                if user.role == "STUDENT":
+                    ensure_student_profile(user)
                 return _token_response(user)
         finally:
             cache.delete(lock_key)

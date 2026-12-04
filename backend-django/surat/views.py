@@ -20,6 +20,9 @@ from accounts.models import Lecturer, Student
 from accounts.student_status import (
     StudentStatus,
     StudentStatusProviderUnavailable,
+    build_local_student_status,
+    can_access_campus_documents,
+    ensure_student_profile,
     resolve_student_status,
 )
 
@@ -69,46 +72,49 @@ class StudentStatusUnavailable(APIException):
 
 
 def _authoritative_student_for_user(user) -> tuple[Student, StudentStatus]:
-    if getattr(user, "role", "") != "STUDENT" or not getattr(user, "student_email_verified", False):
+    if not can_access_campus_documents(user):
         raise PermissionDenied(
-            "Verifikasi mahasiswa melalui OTP menggunakan email @student.uin-suka.ac.id sebelum mengajukan surat kampus."
+            "Pengajuan surat kampus hanya tersedia untuk akun mahasiswa UIN yang telah terverifikasi."
         )
-    if not getattr(user, "google_sub", None):
-        raise PermissionDenied(
-            "Masuk dengan Google memakai alamat email mahasiswa yang sudah diverifikasi untuk menghubungkan akun."
-        )
-    try:
-        student = Student.objects.select_related("user", "prodi", "fakultas").get(user=user)
-    except Student.DoesNotExist as exc:
-        raise StudentStatusUnavailable(
-            "Email OTP memverifikasi akun mahasiswa, tetapi profil dan status akademik resmi belum tersedia."
-        ) from exc
 
-    try:
-        student_status = resolve_student_status(
-            google_sub=user.google_sub,
-            email=user.email,
+    student = (
+        Student.objects.select_related("user", "prodi", "fakultas").filter(user=user).first()
+        or ensure_student_profile(user)
+    )
+    if student is None:
+        raise StudentStatusUnavailable(
+            "Profil akademik mahasiswa belum ditemukan. Hubungi administrator atau lengkapi NIM pada akun."
         )
-    except StudentStatusProviderUnavailable as exc:
-        raise StudentStatusUnavailable(
-            "Validasi akademik belum tersedia; pengajuan surat kampus ditolak."
-        ) from exc
-    except Exception as exc:
-        logger.exception("Authoritative student-status lookup failed.")
-        raise StudentStatusUnavailable(
-            "Validasi akademik gagal; pengajuan surat kampus ditolak."
-        ) from exc
 
-    if not student_status or not student_status.verified:
-        raise PermissionDenied("Status mahasiswa tidak dapat diverifikasi oleh sumber data akademik.")
-    if student_status.nim != student.nim:
-        raise PermissionDenied("Identitas mahasiswa dari sumber akademik tidak cocok dengan profil akun.")
-    if (
-        student_status.prodi != student.prodi.nama_prodi
-        or student_status.fakultas != student.fakultas.nama_fakultas
-    ):
-        raise PermissionDenied("Program studi atau fakultas belum cocok dengan data akademik terverifikasi.")
-    return student, student_status
+    provider_path = str(getattr(settings, "STUDENT_STATUS_PROVIDER", "") or "").strip()
+    if provider_path:
+        try:
+            student_status = resolve_student_status(
+                google_sub=user.google_sub or "",
+                email=user.email or "",
+            )
+        except StudentStatusProviderUnavailable as exc:
+            raise StudentStatusUnavailable(
+                "Validasi akademik belum tersedia; pengajuan surat kampus ditolak."
+            ) from exc
+        except Exception as exc:
+            logger.exception("Authoritative student-status lookup failed.")
+            raise StudentStatusUnavailable(
+                "Validasi akademik gagal; pengajuan surat kampus ditolak."
+            ) from exc
+
+        if not student_status or not student_status.verified:
+            raise PermissionDenied("Status mahasiswa tidak dapat diverifikasi oleh sumber data akademik.")
+        if student_status.nim != student.nim:
+            raise PermissionDenied("Identitas mahasiswa dari sumber akademik tidak cocok dengan profil akun.")
+        if (
+            student_status.prodi != student.prodi.nama_prodi
+            or student_status.fakultas != student.fakultas.nama_fakultas
+        ):
+            raise PermissionDenied("Program studi atau fakultas belum cocok dengan data akademik terverifikasi.")
+        return student, student_status
+
+    return student, build_local_student_status(student)
 
 
 def _sync_student_status_snapshot(student: Student, student_status: StudentStatus) -> None:
@@ -627,18 +633,80 @@ class ChatSessionMessageAPIView(APIView):
         if (
             intent
             and not str(intent).upper().startswith("CUSTOM")
-            and (
-                getattr(request.user, "role", "") != "STUDENT"
-                or not getattr(request.user, "google_sub", None)
-            )
+            and not can_access_campus_documents(request.user)
         ):
             return Response(
                 {
                     "status": "error",
-                    "message": "Surat kampus hanya dapat diajukan melalui akun mahasiswa Google.",
+                    "message": "Surat kampus hanya dapat diajukan melalui akun mahasiswa UIN yang telah terverifikasi.",
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if (
+            intent
+            and not str(intent).upper().startswith("CUSTOM")
+            and getattr(request.user, "role", "") == "STUDENT"
+        ):
+            student_obj = (
+                Student.objects.select_related("user", "prodi", "fakultas").filter(user=request.user).first()
+                or ensure_student_profile(request.user)
+            )
+            if student_obj is not None:
+                local_status = build_local_student_status(student_obj)
+                denial_reason = check_eligibility(local_status, intent)
+                if denial_reason:
+                    _record_eligibility_attempt(request.user, intent, denial_reason)
+                    surat_label = intent
+                    try:
+                        surat_label = SuratType.objects.get(kode_surat=intent).nama_surat
+                    except SuratType.DoesNotExist:
+                        pass
+                    beasiswa_txt = (
+                        f"Aktif ({local_status.nama_beasiswa_aktif or 'Penerima Beasiswa'})"
+                        if local_status.status_beasiswa_aktif
+                        else "Tidak sedang menerima beasiswa"
+                    )
+                    denial_reply = (
+                        f"Permohonan **{surat_label} ({intent})** tidak dapat diproses karena persyaratan akademik belum terpenuhi.\n\n"
+                        f"- **Alasan Penolakan:** {denial_reason}\n"
+                        f"- **Data Akademik Anda Saat Ini:** Semester {local_status.semester_aktif} · "
+                        f"SKS Lulus {local_status.total_sks_lulus} SKS · IPK {local_status.ipk_kumulatif} · "
+                        f"Status {local_status.status_akademik} · UKT {local_status.status_pembayaran_ukt} · "
+                        f"Beasiswa: {beasiswa_txt}."
+                    )
+                    last_ai_msg = thread.messages.filter(sender="assistant").order_by("-created_at").first()
+                    if last_ai_msg is not None:
+                        last_ai_msg.message = denial_reply
+                        last_ai_msg.slots_snapshot = {"event": "ELIGIBILITY_DENIED", "kode_surat": intent}
+                        last_ai_msg.save(update_fields=["message", "slots_snapshot"])
+                    else:
+                        ChatMessage.objects.create(
+                            thread=thread,
+                            sender="assistant",
+                            message=denial_reply,
+                            slots_snapshot={"event": "ELIGIBILITY_DENIED", "kode_surat": intent},
+                        )
+                    AutoSuratSessionManager.clear_session(str(thread.id))
+                    thread.document_type = None
+                    thread.save(update_fields=["document_type", "updated_at"])
+                    return Response(
+                        {
+                            "status": "eligibility_denied",
+                            "state": "ELIGIBILITY_DENIED",
+                            "is_ready_to_draft": False,
+                            "action_required": None,
+                            "action_options": [],
+                            "intent": None,
+                            "detected_intent": intent,
+                            "kode_surat": None,
+                            "collected_slots": {},
+                            "missing_fields": [],
+                            "required_fields": [],
+                            "reply": denial_reply,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+
         slots = session_data.get("slots", {})
         waiting_confirmation = session_data.get("is_waiting_for_switch_confirmation", False)
 
@@ -690,20 +758,37 @@ class ChatSessionMessageAPIView(APIView):
         )
 
         if surat_is_complete:
+            recent_user_msgs = list(
+                thread.messages.filter(sender="user").order_by("-created_at").values_list("message", flat=True)[:6]
+            )
+            prompt_ctx = "\n".join(reversed(recent_user_msgs)) or user_msg or f"Permohonan {intent}"
+            surat_req, err_resp = _submit_surat_request_for_user(
+                user=request.user,
+                kode_surat_str=intent,
+                payload_data=dict(slots),
+                user_prompt_context=prompt_ctx,
+                linked_thread=thread,
+                post_submitted_chat_msg=False,
+            )
+            if err_resp is not None:
+                return err_resp
             return Response(
                 {
-                    "status": "ready_to_draft",
-                    "state": "READY_TO_DRAFT",
-                    "is_ready_to_draft": True,
+                    "status": "auto_submitted",
+                    "state": "SUBMITTED",
+                    "is_ready_to_draft": False,
+                    "auto_issued": True,
+                    "request_id": surat_req.id,
                     "action_required": None,
                     "action_options": [],
-                    "intent": intent,
+                    "intent": None,
                     "detected_intent": intent,
-                    "kode_surat": intent,
+                    "kode_surat": None,
                     "is_waiting_for_switch_confirmation": False,
-                    "collected_slots": slots,
+                    "collected_slots": {},
                     "missing_fields": [],
-                    "required_fields": required_fields,
+                    "required_fields": [],
+                    "latest_surat_request": SuratRequestDetailSerializer(surat_req).data,
                     "reply": reply_message,
                 },
                 status=status.HTTP_200_OK,
@@ -756,6 +841,15 @@ class ChatSessionMessageAPIView(APIView):
             item.get("field") in slots and bool(slots[item.get("field")])
             for item in required_fields
         )
+        if (
+            main_slots_complete
+            and intent
+            and not str(intent).upper().startswith("CUSTOM")
+            and getattr(request.user, "role", "") == "STUDENT"
+        ):
+            _stu = Student.objects.select_related("user", "prodi", "fakultas").filter(user=request.user).first()
+            if _stu is None or check_eligibility(build_local_student_status(_stu), intent):
+                main_slots_complete = False
         surat_is_complete = not waiting_confirmation and main_slots_complete
 
         waiting_clarification = session_data.get("is_waiting_for_intent_clarification", False)
@@ -891,6 +985,156 @@ def _resolve_requester_profile_and_metadata(user):
     )
 
 
+
+def _submit_surat_request_for_user(
+    *,
+    user,
+    kode_surat_str: str,
+    payload_data: dict,
+    user_prompt_context: str = "",
+    linked_thread: Optional[ChatThread] = None,
+    chosen_destination: Optional[str] = None,
+    target_destination_address: Optional[str] = None,
+    agent: Optional[SuratDraftingAgent] = None,
+    post_submitted_chat_msg: bool = True,
+) -> tuple[Optional[SuratRequest], Optional[Response]]:
+    """
+    Orkestrator tunggal (DRY) untuk memvalidasi RBAC + kelayakan akademik + membuat SuratRequest +
+    memulai worker AI + mereset sesi chat agar surat berikutnya di thread yang sama langsung bersih.
+    """
+    req_role, req_profile, student_metadata = _resolve_requester_profile_and_metadata(user)
+    if not req_role or (req_role == "LECTURER" and req_profile is None):
+        return None, Response(
+            {
+                "status": "error",
+                "message": "Validasi gagal",
+                "errors": "Hanya mahasiswa atau dosen/penanggung jawab yang dapat mengajukan surat.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        surat_type = SuratType.objects.get(kode_surat=kode_surat_str)
+    except SuratType.DoesNotExist:
+        return None, Response({"status": "error", "errors": "Jenis surat tidak ditemukan."}, status=status.HTTP_404_NOT_FOUND)
+
+    is_custom = str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
+    if not is_custom and req_role != "STUDENT":
+        return None, Response(
+            {
+                "status": "error",
+                "message": "Surat kampus hanya tersedia bagi mahasiswa dengan status akademik terverifikasi.",
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if not is_custom:
+        try:
+            req_profile, authoritative_status = _authoritative_student_for_user(user)
+        except PermissionDenied as exc:
+            return None, Response({"status": "error", "message": str(exc.detail)}, status=status.HTTP_403_FORBIDDEN)
+        except StudentStatusUnavailable as exc:
+            return None, Response({"status": "error", "message": str(exc.detail)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        not_eligible = check_eligibility(authoritative_status, surat_type.kode_surat)
+        if not_eligible:
+            _record_eligibility_attempt(user, surat_type.kode_surat, not_eligible)
+            return None, Response(
+                {"status": "error", "message": not_eligible, "errors": not_eligible},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            from .services.validators import run_validators
+            run_validators(
+                kode_surat=surat_type.kode_surat,
+                student_data=authoritative_status.to_validator_data(),
+                payload=payload_data or {},
+                student_courses_data=authoritative_status.student_courses_data,
+            )
+        except ValidationError as exc:
+            _record_eligibility_attempt(user, surat_type.kode_surat, str(exc.detail))
+            return None, Response(
+                {"status": "error", "message": str(exc.detail), "errors": exc.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        _sync_student_status_snapshot(req_profile, authoritative_status)
+        if user.nama != authoritative_status.nama:
+            user.nama = authoritative_status.nama
+            user.save(update_fields=["nama"])
+        student_metadata.update(
+            {
+                "nim": authoritative_status.nim,
+                "nama": authoritative_status.nama,
+                "prodi": authoritative_status.prodi,
+                "fakultas": authoritative_status.fakultas,
+                "semester_aktif": authoritative_status.semester_aktif,
+                "tahun_akademik": authoritative_status.tahun_akademik,
+                "status_akademik": authoritative_status.status_akademik,
+                "peran": "STUDENT",
+            }
+        )
+
+    surat_req = SuratRequest.objects.create(
+        student=req_profile if req_role == "STUDENT" else None,
+        requester_lecturer=req_profile if req_role == "LECTURER" else None,
+        account_user=(
+            user
+            if req_role == "GENERAL" or (req_role == "STUDENT" and req_profile is None)
+            else None
+        ),
+        kode_surat=surat_type,
+        status=SuratStatus.SUBMITTED,
+        payload_data=payload_data or {},
+        user_prompt_context=user_prompt_context or f"Permohonan {surat_type.nama_surat}",
+        chosen_destination=chosen_destination,
+        target_destination_address=target_destination_address,
+        chat_thread=linked_thread,
+    )
+
+    if linked_thread:
+        if post_submitted_chat_msg:
+            ChatMessage.objects.create(
+                thread=linked_thread,
+                sender="assistant",
+                message=(
+                    f"Permohonan **{surat_type.nama_surat}** telah diterima. "
+                    + (
+                        "ASURA sedang menyusun suratmu. Surat ini bersifat pribadi, tanpa kop pejabat dan langsung siap digunakan."
+                        if is_custom
+                        else (
+                            "ASURA sedang menyusun draf resmi dan menerbitkan surat Anda secara otomatis."
+                            if not getattr(settings, "REQUIRE_MANUAL_APPROVAL", False)
+                            else "ASURA sedang menyusun draf resmi dan meneruskannya ke dosen untuk di-ACC."
+                        )
+                    )
+                ),
+                slots_snapshot={"event": "SURAT_SUBMITTED", "surat_request_id": surat_req.id},
+            )
+            linked_thread.save(update_fields=["updated_at"])
+        # Reset sesi chat agar surat berikutnya di thread yang sama tidak tersangkut sesi lama
+        AutoSuratSessionManager.reset_active_session(str(linked_thread.id))
+
+    SuratAuditLog.objects.create(
+        surat_request=surat_req,
+        action_id="AI_01",
+        action="SURAT_SUBMITTED_FOR_AI_DRAFTING",
+    )
+
+    worker_thread = threading.Thread(
+        target=_execute_drafting_agent_worker,
+        kwargs={
+            "surat_request_id": surat_req.id,
+            "user_prompt_context": surat_req.user_prompt_context,
+            "kode_surat": surat_type.kode_surat,
+            "student_metadata": student_metadata,
+            "agent": agent,
+        },
+        daemon=True,
+    )
+    worker_thread.start()
+    return surat_req, None
+
+
 class SuratRequestRedraftAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     authentication_classes = [CustomJWTAuthentication]
@@ -988,14 +1232,7 @@ class SuratTypeListAPIView(ListAPIView):
             Q(kode_surat__in=CATALOG_CODES) | Q(kode_surat__startswith='CUSTOM')
         )
         user = self.request.user
-        if not (
-            getattr(user, "is_authenticated", False)
-            and getattr(user, "role", "") == "STUDENT"
-            and getattr(user, "student_email_verified", False)
-            and getattr(user, "google_sub", None)
-            and Student.objects.filter(user=user).exists()
-            and getattr(settings, "STUDENT_STATUS_PROVIDER", "")
-        ):
+        if not can_access_campus_documents(user):
             queryset = queryset.filter(kode_surat__startswith="CUSTOM")
         return queryset.order_by('kategori', 'nama_surat')
 
@@ -1010,17 +1247,6 @@ class SuratRequestCreateAPIView(APIView):
         return self.agent_instance
 
     def post(self, request):
-        req_role, req_profile, student_metadata = _resolve_requester_profile_and_metadata(request.user)
-        if not req_role or (req_role == "LECTURER" and req_profile is None):
-            return Response(
-                {
-                    "status": "error",
-                    "message": "Validasi gagal",
-                    "errors": "Hanya mahasiswa atau dosen/penanggung jawab yang dapat mengajukan surat.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = SuratRequestCreateSerializer(data=request.data, context={"request": request})
         if not serializer.is_valid():
             def _flatten_errors(err):
@@ -1036,146 +1262,29 @@ class SuratRequestCreateAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        kode_surat_str = serializer.validated_data["kode_surat"]
-        try:
-            surat_type = SuratType.objects.get(kode_surat=kode_surat_str)
-        except SuratType.DoesNotExist:
-            return Response({"status": "error", "errors": "Jenis surat tidak ditemukan."}, status=status.HTTP_404_NOT_FOUND)
-
-        is_custom = str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
-        authoritative_status = None
-        if not is_custom and req_role != "STUDENT":
-            return Response(
-                {
-                    "status": "error",
-                    "message": "Surat kampus hanya tersedia bagi mahasiswa dengan status akademik terverifikasi.",
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        if not is_custom:
-            try:
-                req_profile, authoritative_status = _authoritative_student_for_user(request.user)
-            except PermissionDenied as exc:
-                return Response(
-                    {"status": "error", "message": str(exc.detail)},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            except StudentStatusUnavailable as exc:
-                return Response(
-                    {"status": "error", "message": str(exc.detail)},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-
-            not_eligible = check_eligibility(authoritative_status, surat_type.kode_surat)
-            if not_eligible:
-                _record_eligibility_attempt(request.user, surat_type.kode_surat, not_eligible)
-                return Response(
-                    {"status": "error", "message": not_eligible, "errors": not_eligible},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            try:
-                from .services.validators import run_validators
-                run_validators(
-                    kode_surat=surat_type.kode_surat,
-                    student_data=authoritative_status.to_validator_data(),
-                    payload=serializer.validated_data.get("payload_data") or {},
-                    student_courses_data=authoritative_status.student_courses_data,
-                )
-            except ValidationError as exc:
-                _record_eligibility_attempt(
-                    request.user,
-                    surat_type.kode_surat,
-                    str(exc.detail),
-                )
-                return Response(
-                    {"status": "error", "message": str(exc.detail), "errors": exc.detail},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            _sync_student_status_snapshot(req_profile, authoritative_status)
-            request.user.nama = authoritative_status.nama
-            request.user.save(update_fields=["nama"])
-            student_metadata.update(
-                {
-                    "nim": authoritative_status.nim,
-                    "nama": authoritative_status.nama,
-                    "prodi": authoritative_status.prodi,
-                    "fakultas": authoritative_status.fakultas,
-                    "semester_aktif": authoritative_status.semester_aktif,
-                    "tahun_akademik": authoritative_status.tahun_akademik,
-                    "status_akademik": authoritative_status.status_akademik,
-                    "peran": "STUDENT",
-                }
-            )
-
-        user_prompt_context = serializer.validated_data.get("user_prompt_context", "")
-        initial_payload = serializer.validated_data.get("payload_data") or {}
-        chosen_destination = serializer.validated_data.get("chosen_destination") or request.data.get("chosen_destination")
-        target_destination_address = serializer.validated_data.get("target_destination_address") or request.data.get("target_destination_address")
-
         raw_thread_id = request.data.get("thread_id")
         linked_thread = ChatThread.objects.filter(id=raw_thread_id, user=request.user).first() if raw_thread_id else None
 
-        surat_req = SuratRequest.objects.create(
-            student=req_profile if req_role == "STUDENT" else None,
-            requester_lecturer=req_profile if req_role == "LECTURER" else None,
-            account_user=(
-                request.user
-                if req_role == "GENERAL" or (req_role == "STUDENT" and req_profile is None)
-                else None
-            ),
-            kode_surat=surat_type,
-            status=SuratStatus.SUBMITTED,
-            payload_data=initial_payload,
-            user_prompt_context=user_prompt_context,
-            chosen_destination=chosen_destination,
-            target_destination_address=target_destination_address,
-            chat_thread=linked_thread,
+        surat_req, err_resp = _submit_surat_request_for_user(
+            user=request.user,
+            kode_surat_str=serializer.validated_data["kode_surat"],
+            payload_data=serializer.validated_data.get("payload_data") or {},
+            user_prompt_context=serializer.validated_data.get("user_prompt_context", ""),
+            linked_thread=linked_thread,
+            chosen_destination=serializer.validated_data.get("chosen_destination") or request.data.get("chosen_destination"),
+            target_destination_address=serializer.validated_data.get("target_destination_address") or request.data.get("target_destination_address"),
+            agent=self.get_drafting_agent(),
+            post_submitted_chat_msg=True,
         )
+        if err_resp is not None:
+            return err_resp
 
-        if linked_thread:
-            ChatMessage.objects.create(
-                thread=linked_thread,
-                sender="assistant",
-                message=(
-                    f"Permohonan **{surat_type.nama_surat}** telah diterima. "
-                    + (
-                        "ASURA sedang menyusun suratmu. Surat ini bersifat pribadi, tanpa kop pejabat dan langsung siap digunakan."
-                        if str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
-                        else (
-                            "ASURA sedang menyusun draf resmi dan menerbitkan surat Anda secara otomatis tanpa menunggu persetujuan dosen."
-                            if not getattr(settings, "REQUIRE_MANUAL_APPROVAL", False)
-                            else "ASURA sedang menyusun draf resmi dan meneruskannya ke dosen untuk di-ACC."
-                        )
-                    )
-                ),
-                slots_snapshot={"event": "SURAT_SUBMITTED", "surat_request_id": surat_req.id},
-            )
-            linked_thread.save(update_fields=["updated_at"])
-
-        SuratAuditLog.objects.create(
-            surat_request=surat_req,
-            action_id="AI_01",
-            action="SURAT_SUBMITTED_FOR_AI_DRAFTING",
-        )
-
-        worker_thread = threading.Thread(
-            target=_execute_drafting_agent_worker,
-            kwargs={
-                "surat_request_id": surat_req.id,
-                "user_prompt_context": user_prompt_context,
-                "kode_surat": surat_type.kode_surat,
-                "student_metadata": student_metadata,
-                "agent": self.get_drafting_agent(),
-            },
-            daemon=True,
-        )
-        worker_thread.start()
-
+        surat_type = surat_req.kode_surat
         return Response(
             {
                 "status": "success",
                 "message": (
-                    f"Permohonan surat {surat_type.nama_surat} berhasil diterima. Surat pribadi ini langsung siap tanpa persetujuan dosen."
+                    f"Permohonan surat {surat_type.nama_surat} berhasil diterima dan sedang diproses secara otomatis."
                     if str(surat_type.kode_surat or "").upper().startswith("CUSTOM")
                     else (
                         f"Permohonan surat {surat_type.nama_surat} berhasil diterima dan sedang diproses untuk diterbitkan otomatis."

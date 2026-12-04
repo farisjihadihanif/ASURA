@@ -54,6 +54,13 @@ def _fallback_local_route(cleaned_msg: str) -> IntentRouterOutput:
 def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = None) -> IntentRouterOutput:
     ensure_campus_surat_types()
     cleaned_msg = (user_message or "").strip()
+    if cleaned_msg and not attachments:
+        fast_kode = detect_intent_dynamically(cleaned_msg)
+        if fast_kode and not str(fast_kode).upper().startswith("CUSTOM"):
+            return IntentRouterOutput(
+                category=IntentCategoryEnum.OFFICIAL_LETTER,
+                kode_surat=fast_kode,
+            )
     api_key = getattr(settings, "GEMINI_API_KEY", None) or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
     if not api_key:
         return _fallback_local_route(cleaned_msg)

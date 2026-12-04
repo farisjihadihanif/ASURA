@@ -14,10 +14,14 @@ export type SuratStatusCode =
 export interface User {
   id: string;
   nama: string;
+  username?: string;
   nip_nim?: string | null;
   role: UserRole;
   email?: string;
   phone?: string;
+  avatar_url?: string;
+  google_linked?: boolean;
+  has_password?: boolean;
   student_email_verified?: boolean;
   campus_documents_enabled?: boolean;
   profile?: {
@@ -25,6 +29,18 @@ export interface User {
     prodi?: string;
     fakultas?: string;
     user_id?: string;
+    semester_aktif?: number;
+    tahun_akademik?: string;
+    status_akademik?: string;
+    status_pembayaran_ukt?: string;
+    ipk_kumulatif?: number;
+    total_sks?: number;
+    total_sks_lulus?: number;
+    status_beasiswa_aktif?: boolean;
+    nama_beasiswa_aktif?: string;
+    status_krs_skripsi?: boolean;
+    catatan_pelanggaran_etik?: boolean;
+    status_disiplin_kampus?: boolean;
   };
 }
 

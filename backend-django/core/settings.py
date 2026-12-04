@@ -97,12 +97,15 @@ if not db_url and os.environ.get('POSTGRES_DB'):
 if not db_url:
    db_url = f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
 
+_is_sqlite = str(db_url).startswith("sqlite")
 DATABASES = {
    'default': dj_database_url.config(
        default=db_url,
-       conn_max_age=600,
+       conn_max_age=0 if _is_sqlite else 600,
    )
 }
+if _is_sqlite:
+    DATABASES['default'].setdefault('OPTIONS', {})['timeout'] = 20
 
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 IS_TESTING = "test" in sys.argv or "pytest" in sys.modules

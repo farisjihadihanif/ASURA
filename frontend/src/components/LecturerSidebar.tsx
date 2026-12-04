@@ -318,9 +318,17 @@ export const LecturerSidebar: React.FC<LecturerSidebarProps> = ({
       {/* Pojok Kiri Bawah: Informasi Account & Logout */}
       <div className="p-4 border-t border-[#eadfd7] space-y-2.5">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full bg-[#27211e] text-white font-bold text-xs flex items-center justify-center shrink-0">
-            {user.nama?.charAt(0)?.toUpperCase() || "D"}
-          </div>
+          {user.avatar_url ? (
+            <img
+              src={user.avatar_url}
+              alt={user.nama}
+              className="w-8 h-8 rounded-full object-cover border border-[#eadfd7] shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-[#27211e] text-white font-bold text-xs flex items-center justify-center shrink-0">
+              {user.nama?.charAt(0)?.toUpperCase() || "D"}
+            </div>
+          )}
           <div className="min-w-0">
             <p className="text-xs font-bold text-[#27211e] truncate">
               {user.nama}

@@ -254,7 +254,7 @@ class SuratAttachment(models.Model):
 
 class TteSignature(models.Model):
     surat_request = models.ForeignKey(SuratRequest, on_delete=models.CASCADE, related_name='signatures')
-    signer = models.ForeignKey(Lecturer, on_delete=models.CASCADE, null=True, blank=True)
+    signer = models.ForeignKey(Lecturer, on_delete=models.SET_NULL, null=True, blank=True)
     hash_document = models.CharField(max_length=255)
     token = models.CharField(max_length=255, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

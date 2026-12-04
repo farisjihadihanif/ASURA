@@ -7,7 +7,7 @@ interface AuthContextValue {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (nip_nim: string, password: string) => Promise<User>;
+  login: (identifier: string, password: string) => Promise<User>;
   completeGoogleLogin: () => Promise<User>;
   logout: () => Promise<void>;
   deleteAccount: (confirmation: string) => Promise<void>;
@@ -15,6 +15,8 @@ interface AuthContextValue {
   addAccount: () => void;
   requestRegistrationOtp: (payload: RegistrationOtpRequest) => Promise<{ challenge_id: string; message: string; expires_in: number }>;
   verifyRegistrationOtp: (challengeId: string, code: string) => Promise<User>;
+  updateProfile: (payload: { nama?: string; username?: string; email?: string; avatar_url?: string }) => Promise<User>;
+  changePassword: (payload: { current_password?: string; new_password: string; confirm_password: string }) => Promise<{ message: string; has_password: boolean }>;
   refreshUser: () => Promise<void>;
 }
 
@@ -50,8 +52,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     void init();
   }, []);
 
-  const login = async (nip_nim: string, password: string): Promise<User> => {
-    const res = await authService.login(nip_nim, password);
+  const login = async (identifier: string, password: string): Promise<User> => {
+    const res = await authService.login(identifier, password);
     const fullUser = await authService.getMe().catch(() => res.user);
     setUser(fullUser);
     return fullUser;
@@ -97,6 +99,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return res.user;
   };
 
+  const updateProfile = async (payload: { nama?: string; username?: string; email?: string; avatar_url?: string }): Promise<User> => {
+    const updated = await authService.updateProfile(payload);
+    setUser(updated);
+    return updated;
+  };
+
+  const changePassword = async (payload: {
+    current_password?: string;
+    new_password: string;
+    confirm_password: string;
+  }) => {
+    const res = await authService.changePassword(payload);
+    await refreshUser();
+    return res;
+  };
+
   const addAccount = () => {
     authService.addAccount();
     setUser(null);
@@ -116,6 +134,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         addAccount,
         requestRegistrationOtp,
         verifyRegistrationOtp,
+        updateProfile,
+        changePassword,
         refreshUser,
       }}
     >
