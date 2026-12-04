@@ -1,6 +1,6 @@
-import RichMessageText from '../components/RichMessageText';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import RichMessageText from "../components/RichMessageText";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   Send,
   Paperclip,
@@ -10,14 +10,14 @@ import {
   Loader2,
   FileCheck2,
   PanelLeftOpen,
-} from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import suratService from '../services/suratService';
-import { extractErrorMessage } from '../services/api';
-import StudentSidebar from '../components/StudentSidebar';
-import NotificationBell from '../components/NotificationBell';
-import SuratActionCard from '../components/SuratActionCard';
-import PdfPreviewModal from '../components/PdfPreviewModal';
+} from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import suratService from "../services/suratService";
+import { extractErrorMessage } from "../services/api";
+import StudentSidebar from "../components/StudentSidebar";
+import NotificationBell from "../components/NotificationBell";
+import SuratActionCard from "../components/SuratActionCard";
+import PdfPreviewModal from "../components/PdfPreviewModal";
 import type {
   ChatActionOption,
   ChatMessageItem,
@@ -25,34 +25,36 @@ import type {
   NotificationItem,
   SuratRequestDetail,
   SuratType,
-} from '../types';
+} from "../types";
 const SUBMIT_TRIGGER_PHRASES = new Set([
-  'terbitkan',
-  'terbitkan surat',
-  'terbitkan ulang',
-  'buat dan terbitkan surat',
-  'buat & terbitkan surat',
-  'buat surat',
-  'buat surat custom',
-  'ajukan',
-  'ajukan surat',
-  'ajukan ulang',
-  'ajukan sekarang',
-  'lanjut',
-  'submit',
+  "terbitkan",
+  "terbitkan surat",
+  "terbitkan ulang",
+  "buat dan terbitkan surat",
+  "buat & terbitkan surat",
+  "buat surat",
+  "buat surat custom",
+  "ajukan",
+  "ajukan surat",
+  "ajukan ulang",
+  "ajukan sekarang",
+  "lanjut",
+  "submit",
 ]);
 export const StudentChatPage: React.FC = () => {
   const { user, logout } = useAuth();
   const canRequestCampusDocs = Boolean(
-    user?.role === 'STUDENT' && user.campus_documents_enabled
+    user?.role === "STUDENT" && user.campus_documents_enabled,
   );
   const { threadId } = useParams<{ threadId?: string }>();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
-      const saved = Number(localStorage.getItem('asura_sidebar_width'));
-      return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 270;
+      const saved = Number(localStorage.getItem("asura_sidebar_width"));
+      return Number.isFinite(saved) && saved >= 200 && saved <= 420
+        ? saved
+        : 270;
     } catch {
       return 270;
     }
@@ -61,29 +63,37 @@ export const StudentChatPage: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [suratTypes, setSuratTypes] = useState<SuratType[]>([]);
   const [threads, setThreads] = useState<ChatThreadItem[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | undefined>(threadId);
-  const [threadTitle, setThreadTitle] = useState<string>('Permohonan Surat Baru');
+  const [activeThreadId, setActiveThreadId] = useState<string | undefined>(
+    threadId,
+  );
+  const [threadTitle, setThreadTitle] = useState<string>(
+    "Permohonan Surat Baru",
+  );
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [detectedIntent, setDetectedIntent] = useState<string | null>(null);
-  const [collectedSlots, setCollectedSlots] = useState<Record<string, unknown>>({});
+  const [collectedSlots, setCollectedSlots] = useState<Record<string, unknown>>(
+    {},
+  );
   const [isReadyToDraft, setIsReadyToDraft] = useState<boolean>(false);
   const [actionOptions, setActionOptions] = useState<ChatActionOption[]>([]);
-  const [latestRequest, setLatestRequest] = useState<SuratRequestDetail | null>(null);
-  const [inputText, setInputText] = useState('');
+  const [latestRequest, setLatestRequest] = useState<SuratRequestDetail | null>(
+    null,
+  );
+  const [inputText, setInputText] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [submittingRequest, setSubmittingRequest] = useState(false);
-  const [persistentError, setPersistentError] = useState('');
+  const [persistentError, setPersistentError] = useState("");
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollInFlightRef = useRef(false);
   const canSubmitNow = Boolean(
     isReadyToDraft &&
-      detectedIntent &&
-      (!latestRequest ||
-        latestRequest.kode_surat !== detectedIntent ||
-        ['FAILED', 'REJECTED'].includes(latestRequest.status))
+    detectedIntent &&
+    (!latestRequest ||
+      latestRequest.kode_surat !== detectedIntent ||
+      ["FAILED", "REJECTED"].includes(latestRequest.status)),
   );
 
   // Drag-to-resize desktop sidebar (200px - 420px) + persistensi localStorage
@@ -94,21 +104,21 @@ export const StudentChatPage: React.FC = () => {
       setSidebarWidth(next);
     };
     const onUp = () => setResizingSidebar(false);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
     return () => {
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
     };
   }, [resizingSidebar]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('asura_sidebar_width', String(sidebarWidth));
+      localStorage.setItem("asura_sidebar_width", String(sidebarWidth));
     } catch {
       // Abaikan bila localStorage tidak tersedia
     }
@@ -128,7 +138,7 @@ export const StudentChatPage: React.FC = () => {
     try {
       const detail = await suratService.getChatSession(tid);
       setActiveThreadId(detail.thread_id);
-      setThreadTitle(detail.title || 'Permohonan Surat Baru');
+      setThreadTitle(detail.title || "Permohonan Surat Baru");
       setMessages(detail.messages || []);
       setDetectedIntent(detail.kode_surat || detail.intent || null);
       setCollectedSlots(detail.collected_slots || {});
@@ -142,21 +152,26 @@ export const StudentChatPage: React.FC = () => {
   // Katalog jenis surat statis: cukup dimuat 1 kali saat halaman dibuka
   useEffect(() => {
     let mounted = true;
-    void Promise.all([suratService.getSuratTypes(), suratService.getChatThreads()])
+    void Promise.all([
+      suratService.getSuratTypes(),
+      suratService.getChatThreads(),
+    ])
       .then(([typesList, threadsList]) => {
         if (!mounted) return;
         setSuratTypes(typesList);
         setThreads(threadsList);
       })
       .catch(() => undefined);
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
   useEffect(() => {
     setActiveThreadId(threadId);
     if (threadId) {
       void loadThreadDetail(threadId);
     } else {
-      setThreadTitle('Permohonan Surat Baru');
+      setThreadTitle("Permohonan Surat Baru");
       setMessages([]);
       setDetectedIntent(null);
       setCollectedSlots({});
@@ -166,7 +181,10 @@ export const StudentChatPage: React.FC = () => {
     }
   }, [threadId, loadThreadDetail]);
   const isSuratProcessing = Boolean(
-    latestRequest && ['SUBMITTED', 'PENDING_APPROVAL', 'IN_REVIEW'].includes(latestRequest.status)
+    latestRequest &&
+    ["SUBMITTED", "PENDING_APPROVAL", "IN_REVIEW"].includes(
+      latestRequest.status,
+    ),
   );
   useEffect(() => {
     const intervalMs = isSuratProcessing ? 2000 : 12000;
@@ -182,21 +200,27 @@ export const StudentChatPage: React.FC = () => {
     };
     const timer = window.setInterval(() => void tick(), intervalMs);
     const onFocus = () => void tick();
-    window.addEventListener('focus', onFocus);
+    window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener("focus", onFocus);
     };
-  }, [activeThreadId, sending, isSuratProcessing, loadThreadDetail, loadThreadsOnly]);
+  }, [
+    activeThreadId,
+    sending,
+    isSuratProcessing,
+    loadThreadDetail,
+    loadThreadsOnly,
+  ]);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending, latestRequest, canSubmitNow]);
   const handleDeleteThread = async (tid: string) => {
     try {
       await suratService.deleteChatThread(tid);
       await loadSidebarData();
       if (activeThreadId === tid) {
-        navigate('/chat');
+        navigate("/chat");
       }
     } catch {
       // Abaikan
@@ -206,11 +230,11 @@ export const StudentChatPage: React.FC = () => {
   const handleNewChat = async () => {
     setMobileMenuOpen(false);
     try {
-      const initRes = await suratService.initChat('Permohonan Surat Baru');
+      const initRes = await suratService.initChat("Permohonan Surat Baru");
       await loadSidebarData();
       navigate(`/chat/${initRes.thread_id}`);
     } catch {
-      navigate('/chat');
+      navigate("/chat");
     }
   };
   const handleCreateAndIssueSurat = async () => {
@@ -218,9 +242,9 @@ export const StudentChatPage: React.FC = () => {
     setSubmittingRequest(true);
     try {
       const contextSummary = messages
-        .filter((m) => m.sender === 'user')
+        .filter((m) => m.sender === "user")
         .map((m) => m.text)
-        .join('\n');
+        .join("\n");
       await suratService.createSuratRequest({
         kode_surat: detectedIntent,
         user_prompt_context: contextSummary || `Permohonan ${detectedIntent}`,
@@ -229,7 +253,9 @@ export const StudentChatPage: React.FC = () => {
       });
       await Promise.all([loadThreadDetail(activeThreadId), loadSidebarData()]);
     } catch (err) {
-      setPersistentError(extractErrorMessage(err, 'Gagal memproses dan menerbitkan surat.'));
+      setPersistentError(
+        extractErrorMessage(err, "Gagal memproses dan menerbitkan surat."),
+      );
     } finally {
       setSubmittingRequest(false);
     }
@@ -244,37 +270,46 @@ export const StudentChatPage: React.FC = () => {
       attachments.length === 0 &&
       SUBMIT_TRIGGER_PHRASES.has(textToSend.toLowerCase())
     ) {
-      setInputText('');
+      setInputText("");
       await handleCreateAndIssueSurat();
       return;
     }
     setSending(true);
-    setInputText('');
+    setInputText("");
     const currentFiles = [...attachments];
     setAttachments([]);
     let targetThreadId = activeThreadId;
     try {
       if (!targetThreadId) {
-        const initRes = await suratService.initChat('Permohonan Surat Baru');
+        const initRes = await suratService.initChat("Permohonan Surat Baru");
         targetThreadId = initRes.thread_id;
         setActiveThreadId(targetThreadId);
         navigate(`/chat/${targetThreadId}`, { replace: true });
       }
       const optimisticUserMsg: ChatMessageItem = {
         id: `temp-${Date.now()}`,
-        sender: 'user',
+        sender: "user",
         text: textToSend || `Mengunggah ${currentFiles.length} berkas lampiran`,
-        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+        timestamp: new Date().toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
       };
       setMessages((prev) => [...prev, optimisticUserMsg]);
-      const chatRes = await suratService.sendChatMessage(targetThreadId, textToSend, currentFiles);
+      const chatRes = await suratService.sendChatMessage(
+        targetThreadId,
+        textToSend,
+        currentFiles,
+      );
       if (chatRes?.latest_surat_request) {
         setLatestRequest(chatRes.latest_surat_request);
         setIsReadyToDraft(false);
       }
       await Promise.all([loadThreadDetail(targetThreadId), loadThreadsOnly()]);
     } catch (err) {
-      setPersistentError(extractErrorMessage(err, 'Maaf, pesan gagal diproses oleh ASURA.'));
+      setPersistentError(
+        extractErrorMessage(err, "Maaf, pesan gagal diproses oleh ASURA."),
+      );
     } finally {
       setSending(false);
     }
@@ -282,7 +317,9 @@ export const StudentChatPage: React.FC = () => {
   const handleNotificationSelect = async (notif: NotificationItem) => {
     if (notif.surat_request_id) {
       try {
-        const detail = await suratService.getSuratRequestDetail(notif.surat_request_id);
+        const detail = await suratService.getSuratRequestDetail(
+          notif.surat_request_id,
+        );
         setLatestRequest(detail);
         if (activeThreadId) await loadThreadDetail(activeThreadId);
       } catch {
@@ -305,12 +342,16 @@ export const StudentChatPage: React.FC = () => {
             onSelectThread={(tid) => navigate(`/chat/${tid}`)}
             onDeleteThread={(tid) => void handleDeleteThread(tid)}
             onPickSuratPrompt={(st) => {
-              setInputText(`Saya ingin membuat ${st.nama_surat} (${st.kode_surat}). `);
+              setInputText(
+                `Saya ingin membuat ${st.nama_surat} (${st.kode_surat}). `,
+              );
             }}
             onLogout={() => void logout()}
             onCollapseSidebar={() => setSidebarOpen(false)}
             onBackToLecturerDashboard={
-              user.role === 'LECTURER' ? () => navigate('/approvals') : undefined
+              user.role === "LECTURER"
+                ? () => navigate("/approvals")
+                : undefined
             }
           />
           <div
@@ -325,11 +366,15 @@ export const StudentChatPage: React.FC = () => {
             }}
             onDoubleClick={() => setSidebarWidth(270)}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') setSidebarWidth((w) => Math.max(200, w - 16));
-              if (e.key === 'ArrowRight') setSidebarWidth((w) => Math.min(420, w + 16));
+              if (e.key === "ArrowLeft")
+                setSidebarWidth((w) => Math.max(200, w - 16));
+              if (e.key === "ArrowRight")
+                setSidebarWidth((w) => Math.min(420, w + 16));
             }}
             className={`w-1.5 -ml-0.5 cursor-col-resize transition-colors focus-visible:outline-none focus-visible:bg-[#d76b3e] ${
-              resizingSidebar ? 'bg-[#d76b3e]' : 'bg-transparent hover:bg-[#d76b3e]/50'
+              resizingSidebar
+                ? "bg-[#d76b3e]"
+                : "bg-transparent hover:bg-[#d76b3e]/50"
             }`}
           />
         </div>
@@ -349,20 +394,25 @@ export const StudentChatPage: React.FC = () => {
             onDeleteThread={(tid) => void handleDeleteThread(tid)}
             onPickSuratPrompt={(st) => {
               setMobileMenuOpen(false);
-              setInputText(`Saya ingin membuat ${st.nama_surat} (${st.kode_surat}). `);
+              setInputText(
+                `Saya ingin membuat ${st.nama_surat} (${st.kode_surat}). `,
+              );
             }}
             onLogout={() => void logout()}
             onCollapseSidebar={() => setMobileMenuOpen(false)}
             onBackToLecturerDashboard={
-              user.role === 'LECTURER'
+              user.role === "LECTURER"
                 ? () => {
                     setMobileMenuOpen(false);
-                    navigate('/approvals');
+                    navigate("/approvals");
                   }
                 : undefined
             }
           />
-          <div className="flex-1 bg-[#27211e]/40" onClick={() => setMobileMenuOpen(false)} />
+          <div
+            className="flex-1 bg-[#27211e]/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
         </div>
       )}
       <div className="flex-1 flex flex-col min-w-0 h-full bg-[#fffdfa]">
@@ -389,7 +439,9 @@ export const StudentChatPage: React.FC = () => {
               <div className="text-[10px] font-bold uppercase tracking-wider text-[#857870]">
                 Percakapan Aktif
               </div>
-              <h2 className="text-sm font-bold text-[#27211e] truncate">{threadTitle}</h2>
+              <h2 className="text-sm font-bold text-[#27211e] truncate">
+                {threadTitle}
+              </h2>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -397,15 +449,11 @@ export const StudentChatPage: React.FC = () => {
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               Online
             </span>
-            <NotificationBell onSelectNotification={(n) => void handleNotificationSelect(n)} />
+            <NotificationBell
+              onSelectNotification={(n) => void handleNotificationSelect(n)}
+            />
           </div>
         </header>
-        <aside
-          role="note"
-          className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs leading-relaxed text-amber-950 sm:px-6"
-        >
-          <strong>Privasi surat non-kampus:</strong> penggunaan surat pribadi/non-kampus tidak disarankan karena data yang disimpan dapat diakses oleh administrasi universitas.
-        </aside>
         <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 ? (
@@ -415,25 +463,26 @@ export const StudentChatPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-[#27211e]">
-                    Halo, {user.nama.split(' ')[0]}
+                    Halo, {user.nama.split(" ")[0]}
                   </h3>
                   <p className="text-xs text-[#857870] mt-1.5 max-w-md mx-auto leading-relaxed">
                     {canRequestCampusDocs
-                      ? 'Ceritakan surat kampus yang kamu butuhkan. ASURA akan mengumpulkan detail, memeriksa kelayakan akademik terkini, dan menerbitkan surat Anda secara otomatis.'
-                      : 'Ceritakan surat yang ingin dibuat.'}
-                    {' '}Setelah terbit, kamu bisa mengunduh PDF, mengirimnya ke email, atau mencetaknya.
+                      ? "Ceritakan surat kampus yang kamu butuhkan. ASURA akan mengumpulkan detail, memeriksa kelayakan akademik terkini, dan menerbitkan surat Anda secara otomatis."
+                      : "Ceritakan surat yang ingin dibuat."}{" "}
+                    Setelah terbit, kamu bisa mengunduh PDF, mengirimnya ke
+                    email, atau mencetaknya.
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2 pt-2">
                   {(canRequestCampusDocs
                     ? [
-                        'Saya ingin membuat Surat Keterangan Masih Kuliah (SK-MK).',
-                        'Saya butuh Surat Permohonan Izin Magang (SI-MAG) ke PT Telkom Indonesia.',
-                        'Tolong buatkan Surat Rekomendasi Beasiswa Djarum.',
+                        "Saya ingin membuat Surat Keterangan Masih Kuliah (SK-MK).",
+                        "Saya butuh Surat Permohonan Izin Magang (SI-MAG) ke PT Telkom Indonesia.",
+                        "Tolong buatkan Surat Rekomendasi Beasiswa Djarum.",
                       ]
                     : [
-                        'Buatkan surat pribadi untuk mengajukan izin kepada dosen.',
-                        'Saya ingin membuat surat umum untuk keperluan pribadi.',
+                        "Buatkan surat pribadi untuk mengajukan izin kepada dosen.",
+                        "Saya ingin membuat surat umum untuk keperluan pribadi.",
                       ]
                   ).map((sample) => (
                     <button
@@ -449,23 +498,32 @@ export const StudentChatPage: React.FC = () => {
               </div>
             ) : (
               messages.map((msg) => {
-                const isUser = msg.sender === 'user';
+                const isUser = msg.sender === "user";
                 if (isUser) {
                   return (
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-[80%] sm:max-w-[72%] rounded-2xl rounded-br-sm px-4 py-3 bg-[#f3ebe4] text-[#27211e] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-                        <RichMessageText text={msg.text} isUser={msg.sender === 'user'} />
+                        <RichMessageText
+                          text={msg.text}
+                          isUser={msg.sender === "user"}
+                        />
                       </div>
                     </div>
                   );
                 }
                 return (
-                  <div key={msg.id} className="flex items-start gap-3 justify-start">
+                  <div
+                    key={msg.id}
+                    className="flex items-start gap-3 justify-start"
+                  >
                     <div className="w-7 h-7 rounded-lg bg-[#f7eee8] border border-[#eadfd7] flex items-center justify-center shrink-0 mt-0.5">
                       <Sparkles className="w-3.5 h-3.5 text-[#d76b3e]" />
                     </div>
                     <div className="max-w-[85%] text-[#27211e] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap pt-1">
-                      <RichMessageText text={msg.text} isUser={msg.sender === 'user'} />
+                      <RichMessageText
+                        text={msg.text}
+                        isUser={msg.sender === "user"}
+                      />
                     </div>
                   </div>
                 );
@@ -493,9 +551,11 @@ export const StudentChatPage: React.FC = () => {
                   <span>Data Permohonan Lengkap ({detectedIntent})</span>
                 </div>
                 <p className="text-xs text-[#857870] mt-1">
-                  {String(detectedIntent || '').toUpperCase().startsWith('CUSTOM')
-                    ? 'Klik tombol di bawah agar ASURA langsung menyusun suratmu. Surat pribadi ini tidak memakai kop pejabat.'
-                    : 'Klik tombol di bawah agar ASURA menyusun draf resmi dan langsung menerbitkan surat Anda secara otomatis.'}
+                  {String(detectedIntent || "")
+                    .toUpperCase()
+                    .startsWith("CUSTOM")
+                    ? "Klik tombol di bawah agar ASURA langsung menyusun suratmu. Surat pribadi ini tidak memakai kop pejabat."
+                    : "Klik tombol di bawah agar ASURA menyusun draf resmi dan langsung menerbitkan surat Anda secara otomatis."}
                 </p>
                 <button
                   type="button"
@@ -509,9 +569,11 @@ export const StudentChatPage: React.FC = () => {
                     <CheckCircle2 className="w-4 h-4" />
                   )}
                   <span>
-                    {String(detectedIntent || '').toUpperCase().startsWith('CUSTOM')
-                      ? 'Buat Surat Custom'
-                      : 'Buat & Terbitkan Surat'}
+                    {String(detectedIntent || "")
+                      .toUpperCase()
+                      .startsWith("CUSTOM")
+                      ? "Buat Surat Custom"
+                      : "Buat & Terbitkan Surat"}
                   </span>
                 </button>
               </div>
@@ -521,7 +583,7 @@ export const StudentChatPage: React.FC = () => {
               <div className="pl-10">
                 <SuratActionCard
                   suratRequest={latestRequest}
-                  defaultEmail={user.email || ''}
+                  defaultEmail={user.email || ""}
                   onUpdated={async () => {
                     if (activeThreadId) await loadThreadDetail(activeThreadId);
                   }}
@@ -541,11 +603,15 @@ export const StudentChatPage: React.FC = () => {
         <div className="px-4 sm:px-8 pt-2 pb-4 bg-[#fffdfa] shrink-0">
           <div className="max-w-3xl mx-auto">
             {persistentError && (
-              <div role="alert" aria-live="assertive" className="mb-3 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs leading-relaxed text-rose-800">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-3 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs leading-relaxed text-rose-800"
+              >
                 <p className="min-w-0 flex-1 break-words">{persistentError}</p>
                 <button
                   type="button"
-                  onClick={() => setPersistentError('')}
+                  onClick={() => setPersistentError("")}
                   className="shrink-0 font-bold underline"
                   aria-label="Tutup pesan kesalahan"
                 >
@@ -564,7 +630,9 @@ export const StudentChatPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() =>
-                        setAttachments((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))
+                        setAttachments((prev) =>
+                          prev.filter((_, itemIdx) => itemIdx !== idx),
+                        )
                       }
                       className="text-[#857870] hover:text-rose-600 font-bold cursor-pointer"
                     >
@@ -589,7 +657,10 @@ export const StudentChatPage: React.FC = () => {
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files) {
-                    setAttachments((prev) => [...prev, ...Array.from(e.target.files!)]);
+                    setAttachments((prev) => [
+                      ...prev,
+                      ...Array.from(e.target.files!),
+                    ]);
                   }
                 }}
               />
@@ -606,21 +677,23 @@ export const StudentChatPage: React.FC = () => {
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     void handleSendMessage();
                   }
                 }}
                 placeholder={
-                  user.role === 'LECTURER'
-                    ? 'Ceritakan surat resmi atau surat pribadi yang ingin Anda buat...'
-                    : 'Ceritakan surat yang ingin kamu buat...'
+                  user.role === "LECTURER"
+                    ? "Ceritakan surat resmi atau surat pribadi yang ingin Anda buat..."
+                    : "Ceritakan surat yang ingin kamu buat..."
                 }
                 className="flex-1 bg-transparent resize-none border-0 text-xs sm:text-sm text-[#27211e] placeholder:text-[#857870] focus:outline-none py-1 max-h-36"
               />
               <button
                 type="submit"
-                disabled={sending || (!inputText.trim() && attachments.length === 0)}
+                disabled={
+                  sending || (!inputText.trim() && attachments.length === 0)
+                }
                 className="w-9 h-9 rounded-xl bg-[#f3ebe4] hover:bg-[#d76b3e] text-[#857870] hover:text-white flex items-center justify-center transition cursor-pointer disabled:opacity-40"
                 aria-label="Kirim pesan"
               >
@@ -628,17 +701,17 @@ export const StudentChatPage: React.FC = () => {
               </button>
             </form>
             <p className="text-center text-[10px] text-[#857870] mt-2">
-              ASURA menyusun draf dengan AI dan memverifikasi kelayakan akademik secara otomatis.
+              ASURA menyusun draf dengan AI dan memverifikasi kelayakan akademik
+              secara otomatis.
             </p>
           </div>
         </div>
       </div>
-      <PdfPreviewModal requestId={previewPdfId} onClose={() => setPreviewPdfId(null)} />
+      <PdfPreviewModal
+        requestId={previewPdfId}
+        onClose={() => setPreviewPdfId(null)}
+      />
     </div>
   );
 };
 export default StudentChatPage;
-
-
-
-

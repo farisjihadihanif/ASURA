@@ -21,7 +21,7 @@ def _build_otp_html(code: str) -> str:
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0" />
-  <title>Kode Verifikasi ASURA</title>
+  <title>Kode Verifikasi ASURA: {code}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f6f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#18181b;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f6f6f8;padding:36px 16px;">
@@ -36,15 +36,19 @@ def _build_otp_html(code: str) -> str:
               <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.35;font-weight:700;color:#111111;">
                 Kode verifikasi akun Anda
               </h1>
-              <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#52525b;">
+              <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#52525b;">
                 Gunakan kode OTP 6 digit di bawah ini untuk menyelesaikan verifikasi akun ASURA Anda:
               </p>
 
-              <table role="presentation" cellspacing="6" cellpadding="0" border="0" style="margin:0 0 22px 0;">
+              <table role="presentation" cellspacing="6" cellpadding="0" border="0" style="margin:0 0 14px 0;">
                 <tr>
                   {digits}
                 </tr>
               </table>
+
+              <div style="margin:0 0 20px 0;padding:10px 14px;background-color:#fafafa;border:1px dashed #d4d4d8;border-radius:8px;font-size:13px;color:#3f3f46;">
+                Kode untuk disalin: <strong style="font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:15px;letter-spacing:0.12em;color:#111111;user-select:all;-webkit-user-select:all;">{code}</strong>
+              </div>
 
               <p style="margin:0;font-size:13px;line-height:1.55;color:#71717a;">
                 Kode ini berlaku selama <strong style="color:#27272a;">5 menit</strong>. Jika Anda tidak merasa meminta kode ini, abaikan saja email ini.
