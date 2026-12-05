@@ -40,7 +40,7 @@ def get_catalog_summary_lines() -> List[str]:
     for st in SuratType.objects.filter(kode_surat__in=CATALOG_CODES).order_by("kategori", "nama_surat"):
         if str(st.kode_surat or "").upper().startswith("CUSTOM"):
             continue
-        lines.append(f"- {st.nama_surat} ({st.kode_surat})")
+        lines.append(f"- {st.nama_surat}")
     lines.append("- Di luar katalog kampus: Surat Umum (ASURA Created) — tidak ada katalog tetap, bebas buat surat apa saja sesuai kebutuhan lewat chat.")
     return lines
 def generate_conversational_reply(
@@ -50,7 +50,7 @@ def generate_conversational_reply(
     can_access_campus: bool = True,
 ) -> str:
     catalog_lines = get_catalog_summary_lines()
-    catalog_text = "\n".join(catalog_lines) if catalog_lines else "- Surat Keterangan Masih Kuliah (SK-MK)"
+    catalog_text = "\n".join(catalog_lines) if catalog_lines else "- Surat Keterangan Masih Kuliah"
     api_key = (
         getattr(settings, "GEMINI_API_KEY", None)
         or os.environ.get("GEMINI_API_KEY")
@@ -98,7 +98,8 @@ def generate_conversational_reply(
             "ATURAN GAYA BAHASA:\n"
             "1. Jawab langsung ke inti pertanyaan mahasiswa secara natural, tanpa kalimat pembuka klise AI.\n"
             "2. DILARANG menggunakan emoji atau emotikon.\n"
-            "3. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan."
+            "3. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan.\n"
+            "4. DILARANG mencantumkan kode internal surat seperti (SK-MK), (SI-MAG), (SK-TB), atau kode dalam tanda kurung lainnya. Sebutkan nama suratnya saja secara alami."
         )
     msg_clean = (user_message or "").strip() or "Halo"
     prompt = (
@@ -136,7 +137,7 @@ def generate_conversational_reply(
             "- Surat izin sakit atau izin tidak mengikuti kegiatan\n"
             "- Surat permohonan pribadi / umum\n"
             "- Surat pernyataan atau surat keterangan mandiri\n\n"
-            "Untuk mengajukan surat resmi kampus (seperti SK-MK, Izin Magang, atau Rekomendasi Beasiswa), "
+            "Untuk mengajukan surat resmi kampus (seperti Surat Keterangan Masih Kuliah, Surat Permohonan Izin Magang, atau Surat Keterangan Berkelakuan Baik), "
             "silakan login menggunakan akun mahasiswa UIN terverifikasi (`@student.uin-suka.ac.id`).\n\n"
             "Silakan ceritakan surat pribadi atau umum yang ingin kamu buat sekarang."
         )

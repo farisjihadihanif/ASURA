@@ -344,7 +344,7 @@ def handle_incoming_chat_with_redis(
             for c in cand_kodes:
                 try:
                     st = SuratType.objects.get(kode_surat=c)
-                    candidate_labels.append(f"{st.nama_surat} ({c})")
+                    candidate_labels.append(st.nama_surat)
                 except Exception:
                     candidate_labels.append(c)
 
@@ -501,7 +501,7 @@ def handle_intent_clarification_choice(
         for c in candidate_intents:
             try:
                 st = SuratType.objects.get(kode_surat=c)
-                candidate_labels.append(f"{st.nama_surat} ({c})")
+                candidate_labels.append(st.nama_surat)
             except Exception:
                 candidate_labels.append(c)
         doc_summary = session_data.get("staged_document_summary")
@@ -738,7 +738,15 @@ def process_slot_filling_redis(
         STOP_WORDS
         | CATEGORY_WORDS
         | set(re.findall(r'\w+', surat_type.nama_surat.lower()))
-        | {surat_type.kode_surat.lower(), "survei", "survey", "transkip", "transkrip", "skripsi", "riset"}
+        | set(re.findall(r'\w+', str(surat_type.kode_surat or "").lower()))
+        | {
+            surat_type.kode_surat.lower(),
+            "survei", "survey", "transkip", "transkrip", "skripsi", "riset",
+            "membuat", "buat", "buatkan", "bikin", "bikinkan", "mengajukan", "ajukan",
+            "mengurus", "urus", "perlu", "pengen", "pengin", "mau", "ingin", "butuh",
+            "minta", "tolong", "coba", "dong", "ya", "kak", "min", "asura", "aku",
+            "saya", "gue", "gw", "nih", "deh", "sih", "pak", "bu", "mohon", "bantu",
+        }
     )
     extra_tokens = [
         tk for tk in re.findall(r'\w+', user_message.lower())
@@ -832,6 +840,15 @@ def process_slot_filling_redis(
                 has_attachments=has_attachments,
             )
             if validated_val:
+                # Tolak nilai slot yang hanya mengulang nama/kode surat atau kalimat niat awal (mis. "Surat Keterangan Lulus (SK-LL)")
+                field_type = str(field_map[field_key].get("type") or "string").strip().lower()
+                if field_type != "date" and not field_key.startswith("tanggal_") and field_key != "judul_surat":
+                    val_extra_tokens = [
+                        tk for tk in re.findall(r'\w+', validated_val.lower())
+                        if tk not in intent_noise_words
+                    ]
+                    if len(val_extra_tokens) == 0:
+                        continue
                 candidate_updates[field_key] = validated_val
                 if field_key in missing_fields_before:
                     newly_filled_missing_count += 1
@@ -839,7 +856,7 @@ def process_slot_filling_redis(
     # Saat agen tidak mengembalikan field yang sedang ditanyakan, jawaban singkat
     # pengguna tetap harus dipetakan ke satu-satunya field yang masih kosong.
     # Ini mencegah jawaban valid seperti "pengajuan beasiswa" ditolak berulang.
-    if not has_attachments and len(missing_items := [
+    if not is_initial_turn and not has_attachments and len(missing_items := [
         item for item in required_fields
         if not (item.get("field") in current_slots and bool(current_slots[item.get("field")]))
     ]) == 1 and not candidate_updates and not is_pure_date_expression(user_message):
@@ -882,13 +899,16 @@ def process_slot_filling_redis(
         ]
         if not is_initial_turn and newly_filled_missing_count == 0:
             if is_out_of_context_message(user_message):
-                return format_in_flight_out_of_context_response(surat_type.nama_surat, missing_labels, user_message)
-            return format_invalid_input_response(surat_type.nama_surat, missing_labels)
+                msg_out = format_in_flight_out_of_context_response(surat_type.nama_surat, missing_labels, user_message)
+                return re.sub(r'\bsurat\s+Surat\b', 'Surat', msg_out)
+            msg_inv = format_invalid_input_response(surat_type.nama_surat, missing_labels)
+            return re.sub(r'\bsurat\s+Surat\b', 'Surat', msg_inv)
 
         # STATE 2: Penanganan Parameter Tidak Lengkap (Missing Entities)
         # LLM DILARANG menampilkan parameter yang sudah ada.
         # LLM hanya boleh meminta parameter yang kurang dengan format baku:
-        return format_state2_missing_parameters(surat_type.nama_surat, missing_labels)
+        msg_s2 = format_state2_missing_parameters(surat_type.nama_surat, missing_labels)
+        return re.sub(r'\bsurat\s+Surat\b', 'Surat', msg_s2)
 
     # STATE 3: Jika seluruh parameter di skema telah terpenuhi
     slots_summary = [

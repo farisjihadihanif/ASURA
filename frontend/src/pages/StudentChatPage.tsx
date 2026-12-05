@@ -391,7 +391,7 @@ export const StudentChatPage: React.FC = () => {
             onDeleteThread={(tid) => void handleDeleteThread(tid)}
             onPickSuratPrompt={(st) => {
               setInputText(
-                `Saya ingin membuat ${st.nama_surat} (${st.kode_surat}). `,
+                `Saya ingin membuat ${st.nama_surat}.`,
               );
             }}
             onLogout={() => void logout()}
@@ -443,7 +443,7 @@ export const StudentChatPage: React.FC = () => {
             onPickSuratPrompt={(st) => {
               setMobileMenuOpen(false);
               setInputText(
-                `Saya ingin membuat ${st.nama_surat} (${st.kode_surat}). `,
+                `Saya ingin membuat ${st.nama_surat}.`,
               );
             }}
             onLogout={() => void logout()}
@@ -524,9 +524,9 @@ export const StudentChatPage: React.FC = () => {
                 <div className="flex flex-wrap justify-center gap-2 pt-2">
                   {(canRequestCampusDocs
                     ? [
-                        "Saya ingin membuat Surat Keterangan Masih Kuliah (SK-MK).",
-                        "Saya butuh Surat Permohonan Izin Magang (SI-MAG) ke PT Telkom Indonesia.",
-                        "Saya ingin membuat Surat Keterangan Berkelakuan Baik (SK-BB).",
+                        "Saya ingin membuat Surat Keterangan Masih Kuliah.",
+                        "Saya butuh Surat Permohonan Izin Magang ke PT Telkom Indonesia.",
+                        "Saya ingin membuat Surat Keterangan Berkelakuan Baik.",
                       ]
                     : [
                         "Buatkan surat pribadi untuk mengajukan izin kepada dosen.",
@@ -596,7 +596,7 @@ export const StudentChatPage: React.FC = () => {
               <div className="ml-10 rounded-2xl border border-[#eadfd7] bg-[#fbf5f0] p-4 max-w-xl">
                 <div className="flex items-center gap-2 text-xs font-bold text-[#27211e]">
                   <FileCheck2 className="w-4 h-4 text-[#d76b3e]" />
-                  <span>Data Permohonan Lengkap ({detectedIntent})</span>
+                  <span>Data Permohonan Lengkap</span>
                 </div>
                 <p className="text-xs text-[#857870] mt-1">
                   {String(detectedIntent || "")

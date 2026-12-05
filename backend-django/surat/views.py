@@ -641,7 +641,7 @@ class ChatSessionMessageAPIView(APIView):
             except SuratType.DoesNotExist:
                 pass
             campus_denial_reply = (
-                f"Permohonan **{surat_label} ({intent})** hanya dapat diajukan melalui akun mahasiswa UIN "
+                f"Permohonan **{surat_label}** hanya dapat diajukan melalui akun mahasiswa UIN "
                 f"yang telah terverifikasi (`@student.uin-suka.ac.id`).\n\n"
                 f"Dengan akun saat ini, kamu tetap dapat membuat **Surat Umum (ASURA Created)** "
                 f"(seperti surat izin pribadi, surat pernyataan, atau surat permohonan umum). "
@@ -708,7 +708,7 @@ class ChatSessionMessageAPIView(APIView):
                         else "Tidak sedang menerima beasiswa"
                     )
                     denial_reply = (
-                        f"Permohonan **{surat_label} ({intent})** tidak dapat diproses karena persyaratan akademik belum terpenuhi.\n\n"
+                        f"Permohonan **{surat_label}** tidak dapat diproses karena persyaratan akademik belum terpenuhi.\n\n"
                         f"- **Alasan Penolakan:** {denial_reason}\n"
                         f"- **Data Akademik Anda Saat Ini:** Semester {local_status.semester_aktif} · "
                         f"SKS Lulus {local_status.total_sks_lulus} SKS · IPK {local_status.ipk_kumulatif} · "
@@ -727,7 +727,7 @@ class ChatSessionMessageAPIView(APIView):
                             message=denial_reply,
                             slots_snapshot={"event": "ELIGIBILITY_DENIED", "kode_surat": intent},
                         )
-                    AutoSuratSessionManager.clear_session(str(thread.id))
+                    AutoSuratSessionManager.reset_active_session(str(thread.id))
                     thread.document_type = None
                     thread.save(update_fields=["document_type", "updated_at"])
                     return Response(
@@ -783,7 +783,7 @@ class ChatSessionMessageAPIView(APIView):
             for c in candidate_intents:
                 try:
                     surat_type_obj = SuratType.objects.get(kode_surat=c)
-                    lbl = f"{surat_type_obj.nama_surat} ({c})"
+                    lbl = surat_type_obj.nama_surat
                 except Exception:
                     lbl = c
                 action_options.append({"label": lbl, "value": c})
@@ -812,7 +812,57 @@ class ChatSessionMessageAPIView(APIView):
                 post_submitted_chat_msg=False,
             )
             if err_resp is not None:
-                return err_resp
+                err_payload = getattr(err_resp, "data", {}) or {}
+                raw_err = err_payload.get("message") or err_payload.get("errors") or "Permohonan surat tidak dapat diproses."
+                if isinstance(raw_err, (list, tuple)):
+                    err_text = " ".join(str(x) for x in raw_err)
+                elif isinstance(raw_err, dict):
+                    err_text = " ".join(str(v) for v in raw_err.values())
+                else:
+                    err_text = str(raw_err)
+                surat_label = intent
+                try:
+                    surat_label = SuratType.objects.get(kode_surat=intent).nama_surat
+                except SuratType.DoesNotExist:
+                    pass
+                err_reply = (
+                    f"Permohonan **{surat_label}** belum dapat diterbitkan.\n\n"
+                    f"- **Alasan:** {err_text}\n\n"
+                    f"Silakan periksa kembali data atau syarat akademik Anda, lalu ajukan ulang jika sudah sesuai."
+                )
+                last_ai_msg = thread.messages.filter(sender="assistant").order_by("-created_at").first()
+                if last_ai_msg is not None:
+                    last_ai_msg.message = err_reply
+                    last_ai_msg.slots_snapshot = {"event": "SUBMISSION_REJECTED", "kode_surat": intent}
+                    last_ai_msg.save(update_fields=["message", "slots_snapshot"])
+                else:
+                    ChatMessage.objects.create(
+                        thread=thread,
+                        sender="assistant",
+                        message=err_reply,
+                        slots_snapshot={"event": "SUBMISSION_REJECTED", "kode_surat": intent},
+                    )
+                AutoSuratSessionManager.reset_active_session(str(thread.id))
+                thread.document_type = None
+                thread.save(update_fields=["document_type", "updated_at"])
+                return Response(
+                    {
+                        "status": "submission_rejected",
+                        "state": "ACTIVE",
+                        "is_ready_to_draft": False,
+                        "action_required": None,
+                        "action_options": [],
+                        "intent": None,
+                        "detected_intent": intent,
+                        "kode_surat": None,
+                        "collected_slots": {},
+                        "missing_fields": [],
+                        "required_fields": [],
+                        "reply": err_reply,
+                        "message": err_text,
+                    },
+                    status=status.HTTP_200_OK,
+                )
             return Response(
                 {
                     "status": "auto_submitted",
@@ -920,7 +970,7 @@ class ChatSessionMessageAPIView(APIView):
             for c in candidate_intents:
                 try:
                     surat_type_obj = SuratType.objects.get(kode_surat=c)
-                    lbl = f"{surat_type_obj.nama_surat} ({c})"
+                    lbl = surat_type_obj.nama_surat
                 except Exception:
                     lbl = c
                 action_options.append({"label": lbl, "value": c})
