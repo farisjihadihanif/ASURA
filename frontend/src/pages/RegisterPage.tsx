@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { extractErrorMessage } from "../services/api";
 
@@ -75,8 +75,8 @@ export const RegisterPage: React.FC = () => {
     <main className="flex min-h-screen items-center justify-center bg-[#fffdfa] p-4">
       <section className="w-full max-w-lg overflow-hidden rounded-3xl border border-[#eadfd7] bg-white shadow-lg">
         <header className="flex items-center gap-3 border-b border-[#eadfd7] bg-[#fbf5f0] p-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#d76b3e]">
-            <Sparkles aria-hidden="true" className="h-5 w-5 text-white" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#eadfd7] bg-white p-1.5 shadow-xs">
+            <img src="/asura-mascot.png" alt="ASURA" className="h-full w-full object-contain" />
           </div>
           <div>
             <h1 className="text-lg font-extrabold tracking-tight text-[#27211e]">Daftar akun ASURA</h1>

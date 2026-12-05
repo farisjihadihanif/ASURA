@@ -3,7 +3,6 @@ import {
   Clock,
   CheckCircle2,
   LogOut,
-  Sparkles,
   FileText,
   MessageSquare,
   Settings,
@@ -72,7 +71,7 @@ export const LecturerSidebar: React.FC<LecturerSidebarProps> = ({
       {/* Header Dosen */}
       <div className="px-4 pt-4 pb-3 border-b border-[#eadfd7] space-y-3">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[#d76b3e]" />
+          <img src="/asura-mascot.png" alt="ASURA" className="w-7 h-7 rounded-lg object-contain shrink-0" />
           <div>
             <span className="font-bold text-sm text-[#27211e] block">
               ASURA Dosen
@@ -116,7 +115,7 @@ export const LecturerSidebar: React.FC<LecturerSidebarProps> = ({
                 : "text-[#857870] hover:text-[#27211e]"
             }`}
           >
-            <Sparkles className="w-3 h-3" />
+            <img src="/asura-mascot.png" alt="" aria-hidden="true" className="w-3.5 h-3.5 object-contain shrink-0" />
             <span>Draft Surat AI</span>
           </button>
         </div>

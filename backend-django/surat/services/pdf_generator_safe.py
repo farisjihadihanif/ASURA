@@ -302,9 +302,20 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
                 f"<div style='margin-bottom: 18px; line-height: 1.5;'>"
                 f"Kepada Yth.<br/><b>{yth_clean}</b><br/>di {alamat_tujuan}</div>"
             )
-        requester_role = str(context_data.get("requester_role") or "STUDENT").upper()
+        requester_role = str(context_data.get("requester_role") or "").upper()
+        clean_nim = str(nim_mhs or "").strip()
+        has_valid_campus_id = bool(
+            requester_role in ("STUDENT", "LECTURER")
+            and clean_nim
+            and clean_nim not in ("-", "None", "null")
+            and "@" not in clean_nim
+        )
         id_footer_label = "NIP." if requester_role == "LECTURER" else "NIM."
-        nim_footer_html = f"<br/><span style='font-size: 10.5pt; color: #333333;'>{id_footer_label} {nim_mhs}</span>" if is_sakit else ""
+        nim_footer_html = (
+            f"<br/><span style='font-size: 10.5pt; color: #333333;'>{id_footer_label} {clean_nim}</span>"
+            if (is_sakit and has_valid_campus_id)
+            else ""
+        )
         custom_sig = sig_block_html or "<br/><br/><br/><br/>"
         html_doc = f"""<!DOCTYPE html>
 <html>

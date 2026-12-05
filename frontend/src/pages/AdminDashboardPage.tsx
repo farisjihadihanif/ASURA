@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Archive,
   Ban,
+  ChevronDown,
   ChevronRight,
   Crown,
   FileText,
   History,
   LayoutDashboard,
   LogOut,
+  Menu,
   Pencil,
   Plus,
   RefreshCw,
@@ -22,9 +24,11 @@ import {
   UserRound,
   UserX,
   Users,
+  X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { useDismiss } from "../hooks/useDismiss";
 import api, { extractErrorMessage } from "../services/api";
 import { ADMIN_ACCOUNT_DELETE_CONFIRMATION } from "./adminAccountActions.mjs";
 import { groupLecturersByFaculty, matchesOrigin, matchesSearch } from "./adminDashboardFilters.mjs";
@@ -102,6 +106,36 @@ export default function AdminDashboardPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const closeProfileMenu = useCallback(() => setProfileMenuOpen(false), []);
+  useDismiss(profileMenuRef, profileMenuOpen, closeProfileMenu);
+
+  const openSection = useCallback(
+    (
+      target: AdminSection,
+      opts?: {
+        origin?: AccountOrigin | "ALL";
+        accountFilter?: AccountQuickFilter;
+        searchQuery?: string;
+      },
+    ) => {
+      if (opts?.origin !== undefined) {
+        setOriginFilters((c) => ({ ...c, [target]: opts.origin }));
+      }
+      if (opts?.accountFilter !== undefined) {
+        setAccountQuickFilter(opts.accountFilter);
+      }
+      if (opts?.searchQuery !== undefined) {
+        setQueries((c) => ({ ...c, [target]: opts.searchQuery }));
+      }
+      setSection(target);
+      setMobileNavOpen(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [],
+  );
 
   // Lazy per-section data loader — hanya memanggil endpoint yang dibutuhkan tab aktif (bukan 8 sekaligus)
   const loadSectionData = useCallback(async (target: AdminSection) => {
@@ -286,7 +320,7 @@ export default function AdminDashboardPage() {
       key={key}
       type="button"
       aria-current={section === key ? "page" : undefined}
-      onClick={() => setSection(key)}
+      onClick={() => openSection(key)}
       className={`admin-nav-item rounded-2xl px-3.5 py-2.5 text-left text-sm font-semibold ${section === key ? "admin-nav-item-active" : ""}`}
     >
       <span className="admin-nav-icon">{React.createElement(SECTION_ICONS[key], { size: 17, "aria-hidden": true })}</span>
@@ -298,15 +332,33 @@ export default function AdminDashboardPage() {
   return (
     <main className="admin-dashboard min-h-screen">
       <a className="admin-skip-link" href="#admin-main-content">Lewati ke konten utama</a>
+      {mobileNavOpen && (
+        <button
+          type="button"
+          aria-label="Tutup menu navigasi"
+          className="admin-mobile-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
       <div className="admin-app-frame mx-auto max-w-[1680px]">
         <div className="admin-dashboard-layout">
-          <aside className="admin-sidebar admin-glass">
+          <aside className={`admin-sidebar admin-glass ${mobileNavOpen ? "is-mobile-open" : ""}`}>
             <div className="admin-sidebar-brand">
-              <span className="admin-brand-mark" aria-hidden="true">A</span>
-              <div className="min-w-0">
+              <span className="admin-brand-mark" aria-hidden="true">
+                <img src="/asura-mascot.png" alt="" className="h-8 w-8 object-contain" />
+              </span>
+              <div className="min-w-0 flex-1">
                 <strong className="block truncate text-base font-extrabold tracking-tight">ASURA</strong>
                 <small className="admin-sidebar-sub">Admin Console</small>
               </div>
+              <button
+                type="button"
+                aria-label="Tutup menu"
+                onClick={() => setMobileNavOpen(false)}
+                className="admin-icon-btn admin-mobile-close-btn"
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
             </div>
             <nav aria-label="Modul administrasi" className="admin-nav-groups">
               <div className="admin-nav-group">
@@ -329,25 +381,75 @@ export default function AdminDashboardPage() {
 
           <div id="admin-main-content" className="admin-workspace min-w-0">
             <header className="admin-topbar admin-glass">
-              <div className="min-w-0">
-                <p className="admin-eyebrow text-[0.68rem] font-extrabold uppercase tracking-[0.18em]">ASURA · {activeSection}</p>
-                <h1 className="mt-0.5 truncate text-xl font-extrabold tracking-tight sm:text-2xl">Selamat datang kembali, {firstName}</h1>
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <button
+                  type="button"
+                  aria-label="Buka menu navigasi"
+                  aria-expanded={mobileNavOpen}
+                  onClick={() => setMobileNavOpen(true)}
+                  className="admin-icon-btn admin-mobile-menu-btn"
+                >
+                  <Menu size={18} aria-hidden="true" />
+                </button>
+                <div className="min-w-0">
+                  <p className="admin-eyebrow text-[0.68rem] font-extrabold uppercase tracking-[0.18em]">{activeSection}</p>
+                  <h1 className="mt-0.5 truncate text-lg font-extrabold tracking-tight sm:text-2xl">Selamat datang kembali, {firstName}</h1>
+                </div>
               </div>
               <div className="admin-topbar-actions">
                 <button type="button" onClick={() => void loadSectionData(section)} disabled={busy} title="Muat ulang data" aria-label="Muat ulang data" className="admin-icon-btn">
                   <RefreshCw size={17} className={busy ? "animate-spin" : ""} aria-hidden="true" />
                 </button>
-                <Link to="/settings" title="Edit profil & pengaturan akun" className="admin-profile-pill">
-                  <UserAvatar name={user?.nama} avatarUrl={user?.avatar_url} size="sm" />
-                  <div className="hidden min-w-0 sm:block">
-                    <span className="block max-w-36 truncate text-xs font-bold">{user?.nama || "Administrator"}</span>
-                    <span className="admin-muted block text-[0.66rem]">Edit Profil · Admin</span>
-                  </div>
-                  <Settings size={14} className="admin-muted ml-1 shrink-0" aria-hidden="true" />
-                </Link>
-                <button type="button" onClick={() => void logout()} className="admin-button admin-button-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold sm:text-sm">
-                  <LogOut size={15} aria-hidden="true" /><span>Keluar</span>
-                </button>
+                <div ref={profileMenuRef} className="admin-profile-menu-wrap">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={profileMenuOpen}
+                    onClick={() => setProfileMenuOpen((prev) => !prev)}
+                    title="Menu profil & akun"
+                    className="admin-profile-pill"
+                  >
+                    <UserAvatar name={user?.nama} avatarUrl={user?.avatar_url} size="sm" />
+                    <div className="hidden min-w-0 text-left sm:block">
+                      <span className="block max-w-36 truncate text-xs font-bold">{user?.nama || "Administrator"}</span>
+                      <span className="admin-muted block text-[0.66rem]">Admin Console</span>
+                    </div>
+                    <ChevronDown
+                      size={14}
+                      className={`admin-muted ml-0.5 shrink-0 transition-transform ${profileMenuOpen ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {profileMenuOpen && (
+                    <div role="menu" className="admin-profile-dropdown">
+                      <div className="admin-profile-dropdown-head">
+                        <span className="block truncate text-xs font-extrabold">{user?.nama || "Administrator"}</span>
+                        <span className="admin-muted block truncate text-[0.7rem]">{user?.email || "Administrator ASURA"}</span>
+                      </div>
+                      <Link
+                        to="/settings"
+                        role="menuitem"
+                        onClick={() => setProfileMenuOpen(false)}
+                        className="admin-profile-dropdown-item"
+                      >
+                        <Settings size={15} aria-hidden="true" />
+                        <span>Pengaturan Akun</span>
+                      </Link>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void logout();
+                        }}
+                        className="admin-profile-dropdown-item is-danger"
+                      >
+                        <LogOut size={15} aria-hidden="true" />
+                        <span>Keluar</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </header>
 
@@ -360,10 +462,24 @@ export default function AdminDashboardPage() {
                 {overview ? (
                   <>
                     <div className="admin-bento-top">
-                      <article className={`${CARD_CLS} admin-bento-card`}>
+                      <article
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openSection("history")}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openSection("history");
+                          }
+                        }}
+                        className={`${CARD_CLS} admin-bento-card admin-interactive-card`}
+                      >
                         <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
                           <div>
-                            <h2 className="text-lg font-extrabold tracking-tight">Aktivitas Administrasi</h2>
+                            <div className="flex items-center gap-2">
+                              <h2 className="text-lg font-extrabold tracking-tight">Aktivitas Administrasi</h2>
+                              <ChevronRight size={16} className="admin-card-arrow" aria-hidden="true" />
+                            </div>
                             <p className="admin-muted mt-0.5 text-xs">7 hari kalender · Diperbarui {formatDate(overview.as_of)}</p>
                           </div>
                           <div className="admin-data-key">
@@ -397,18 +513,30 @@ export default function AdminDashboardPage() {
 
                       <article className={`${CARD_CLS} admin-bento-card flex flex-col justify-between`}>
                         <div>
-                          <div className="mb-5 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openSection("registrations", { origin: "ALL", accountFilter: "ALL" })}
+                            className="mb-5 flex w-full items-center justify-between gap-2 text-left cursor-pointer group"
+                          >
                             <div>
-                              <h2 className="text-lg font-extrabold tracking-tight">Distribusi Asal Akun</h2>
-                              <p className="admin-muted mt-0.5 text-xs">Provenance tersimpan di backend</p>
+                              <div className="flex items-center gap-1.5">
+                                <h2 className="text-lg font-extrabold tracking-tight group-hover:text-[#b84d22] transition-colors">Distribusi Asal Akun</h2>
+                                <ChevronRight size={16} className="admin-card-arrow" aria-hidden="true" />
+                              </div>
+                              <p className="admin-muted mt-0.5 text-xs">Klik baris untuk membuka filter akun</p>
                             </div>
                             <span className="admin-mini-badge"><UserCheck size={16} /></span>
-                          </div>
+                          </button>
                           <div className="admin-origin-bars">
                             {originList.map((o) => {
                               const count = overview.account_origins[o] || 0;
                               return (
-                                <div key={o}>
+                                <button
+                                  key={o}
+                                  type="button"
+                                  onClick={() => openSection("registrations", { origin: o, accountFilter: "ALL" })}
+                                  className="admin-origin-row-btn"
+                                >
                                   <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
                                     <span className="font-semibold">{ORIGIN_NAMES[o]}</span>
                                     <strong className="tabular-nums">{count.toLocaleString("id-ID")}</strong>
@@ -416,57 +544,101 @@ export default function AdminDashboardPage() {
                                   <div className="admin-progress-track">
                                     <div className={`admin-progress-fill ${ORIGIN_BAR_TONES[o]}`} style={{ width: `${Math.max(count > 0 ? 10 : 3, Math.round((count / maxOrigin) * 100))}%` }} />
                                   </div>
-                                </div>
+                                </button>
                               );
                             })}
                           </div>
                         </div>
-                        <p className="admin-muted mt-5 rounded-xl border border-white/50 bg-white/35 px-3 py-2.5 text-[0.72rem]">
-                          Kelola atau bersihkan akun dummy di menu{" "}
-                          <button type="button" className="font-bold text-[#c2410c] underline" onClick={() => setSection("registrations")}>Akun terdaftar</button>.
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openSection("registrations", { origin: "ALL", accountFilter: "ALL" })}
+                          className="admin-muted mt-5 flex w-full items-center justify-between rounded-xl border border-white/50 bg-white/35 px-3 py-2.5 text-left text-[0.72rem] transition hover:bg-white/65 cursor-pointer"
+                        >
+                          <span>Kelola seluruh pengguna di menu <strong className="text-[#c2410c]">Akun terdaftar</strong></span>
+                          <ChevronRight size={14} className="shrink-0 text-[#c2410c]" aria-hidden="true" />
+                        </button>
                       </article>
                     </div>
 
                     <div className="admin-bento-bottom">
                       <div className="space-y-4">
                         <div className="admin-kpi-grid">
-                          {[
-                            { label: "Total Akun", count: overview.accounts_total, sub: `+${overview.accounts_new_7d} baru (7h)`, icon: Users, tone: "orange" },
-                            { label: "Permohonan · 7h", count: overview.requests_7d, sub: `${overview.chat_threads_7d} sesi chat`, icon: FileText, tone: "teal" },
-                            { label: "Surat Terbit · 7h", count: overview.issued_7d, sub: "Bernomor resmi", icon: ScrollText, tone: "emerald" },
-                            { label: "Penolakan · 7h", count: overview.eligibility_denied_7d, sub: "Syarat kelayakan", icon: ShieldAlert, tone: "rose" },
-                          ].map((s) => (
-                            <article key={s.label} className={`admin-glass admin-stat-card admin-stat-${s.tone} rounded-3xl p-5`}>
+                          {(
+                            [
+                              { label: "Total Akun", count: overview.accounts_total, sub: `+${overview.accounts_new_7d} baru (7h)`, icon: Users, tone: "orange", target: "registrations" as AdminSection, origin: "ALL" as const },
+                              { label: "Permohonan · 7h", count: overview.requests_7d, sub: `${overview.chat_threads_7d} sesi chat`, icon: FileText, tone: "teal", target: "history" as AdminSection },
+                              { label: "Surat Terbit · 7h", count: overview.issued_7d, sub: "Bernomor resmi", icon: ScrollText, tone: "emerald", target: "issued" as AdminSection },
+                              { label: "Penolakan · 7h", count: overview.eligibility_denied_7d, sub: "Syarat kelayakan", icon: ShieldAlert, tone: "rose", target: "denials" as AdminSection },
+                            ]
+                          ).map((s) => (
+                            <button
+                              key={s.label}
+                              type="button"
+                              onClick={() => openSection(s.target, s.origin ? { origin: s.origin, accountFilter: "ALL" } : undefined)}
+                              className={`admin-glass admin-stat-card admin-stat-${s.tone} admin-interactive-card rounded-3xl p-5 text-left`}
+                            >
                               <div className="admin-stat-orb" aria-hidden="true" />
-                              <div className="relative z-10 flex items-start justify-between gap-2">
+                              <div className="relative z-10 flex w-full items-start justify-between gap-2">
                                 <span className={`admin-stat-icon admin-stat-icon-${s.tone}`}>{React.createElement(s.icon, { size: 19 })}</span>
                                 <span className="admin-stat-chip">{s.sub}</span>
                               </div>
-                              <div className="relative z-10 mt-5">
-                                <p className="admin-muted text-xs font-bold uppercase tracking-wide">{s.label}</p>
-                                <p className="mt-1 text-3xl font-extrabold tabular-nums">{s.count.toLocaleString("id-ID")}</p>
+                              <div className="relative z-10 mt-5 flex w-full items-end justify-between gap-2">
+                                <div>
+                                  <p className="admin-muted text-xs font-bold uppercase tracking-wide">{s.label}</p>
+                                  <p className="mt-1 text-3xl font-extrabold tabular-nums">{s.count.toLocaleString("id-ID")}</p>
+                                </div>
+                                <ChevronRight size={16} className="admin-card-arrow mb-1 shrink-0" aria-hidden="true" />
                               </div>
-                            </article>
+                            </button>
                           ))}
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="admin-glass admin-mini-kpi rounded-2xl px-4 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => openSection("registrations", { origin: "APP_REGISTRATION", accountFilter: "ALL" })}
+                            className="admin-glass admin-mini-kpi admin-interactive-card rounded-2xl px-4 py-3.5 text-left"
+                          >
                             <span className="admin-stat-icon admin-stat-icon-amber"><UserRound size={16} /></span>
-                            <div><p className="admin-muted text-xs font-semibold">Akun Baru · 7 Hari</p><p className="text-lg font-extrabold tabular-nums">{overview.accounts_new_7d.toLocaleString("id-ID")}</p></div>
-                          </div>
-                          <div className="admin-glass admin-mini-kpi rounded-2xl px-4 py-3.5">
+                            <div className="min-w-0 flex-1">
+                              <p className="admin-muted text-xs font-semibold">Akun Baru · 7 Hari</p>
+                              <p className="text-lg font-extrabold tabular-nums">{overview.accounts_new_7d.toLocaleString("id-ID")}</p>
+                            </div>
+                            <ChevronRight size={15} className="admin-card-arrow shrink-0" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openSection("history")}
+                            className="admin-glass admin-mini-kpi admin-interactive-card rounded-2xl px-4 py-3.5 text-left"
+                          >
                             <span className="admin-stat-icon admin-stat-icon-orange"><Activity size={16} /></span>
-                            <div><p className="admin-muted text-xs font-semibold">Percakapan · 7 Hari</p><p className="text-lg font-extrabold tabular-nums">{overview.chat_threads_7d.toLocaleString("id-ID")}</p></div>
-                          </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="admin-muted text-xs font-semibold">Percakapan · 7 Hari</p>
+                              <p className="text-lg font-extrabold tabular-nums">{overview.chat_threads_7d.toLocaleString("id-ID")}</p>
+                            </div>
+                            <ChevronRight size={15} className="admin-card-arrow shrink-0" aria-hidden="true" />
+                          </button>
                         </div>
                       </div>
 
-                      <article className={`${CARD_CLS} admin-bento-card flex flex-col justify-between`}>
+                      <article
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openSection("history")}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openSection("history");
+                          }
+                        }}
+                        className={`${CARD_CLS} admin-bento-card admin-interactive-card flex flex-col justify-between`}
+                      >
                         <div>
                           <div className="mb-3 flex items-start justify-between gap-2">
                             <div>
-                              <h2 className="text-lg font-extrabold tracking-tight">Tren Aktivitas Mingguan</h2>
+                              <div className="flex items-center gap-1.5">
+                                <h2 className="text-lg font-extrabold tracking-tight">Tren Aktivitas Mingguan</h2>
+                                <ChevronRight size={16} className="admin-card-arrow" aria-hidden="true" />
+                              </div>
                               <p className="admin-muted mt-0.5 text-xs">Perbandingan percakapan vs permohonan surat</p>
                             </div>
                             <span className="admin-mini-badge"><TrendingUp size={16} /></span>
@@ -482,11 +654,34 @@ export default function AdminDashboardPage() {
 
                     {visibleRepeated.length > 0 && (
                       <article className={`${CARD_CLS} admin-bento-card`}>
-                        <h2 className="mb-3 text-base font-extrabold">Pola Permohonan Berulang (24 Jam)</h2>
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <h2 className="text-base font-extrabold">Pola Permohonan Berulang (24 Jam)</h2>
+                          <button
+                            type="button"
+                            onClick={() => openSection("denials")}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#c2410c] hover:underline cursor-pointer"
+                          >
+                            <span>Buka Penolakan</span>
+                            <ChevronRight size={14} aria-hidden="true" />
+                          </button>
+                        </div>
                         <TableRegion label="Pola permohonan berulang">
                           <table className="admin-table w-full border-collapse">
                             <thead><tr><th className={TH_CLS}>ID Akun</th><th className={TH_CLS}>Jenis Surat</th><th className={TH_CLS}>Percobaan</th><th className={TH_CLS}>Asal</th></tr></thead>
-                            <tbody>{visibleRepeated.map((i) => <tr key={`${i.user_id}-${i.kode_surat}`}><th className={`${TD_CLS} text-left font-semibold`}>{i.user_id}</th><td className={TD_CLS}>{i.kode_surat}</td><td className={TD_CLS}>{i.attempts}</td><td className={TD_CLS}><ProvenanceBadge origin={i.account_origin} /></td></tr>)}</tbody>
+                            <tbody>
+                              {visibleRepeated.map((i) => (
+                                <tr
+                                  key={`${i.user_id}-${i.kode_surat}`}
+                                  className="admin-clickable-row"
+                                  onClick={() => openSection("denials", { searchQuery: i.user_id })}
+                                >
+                                  <th className={`${TD_CLS} text-left font-semibold`}>{i.user_id}</th>
+                                  <td className={TD_CLS}>{i.kode_surat}</td>
+                                  <td className={TD_CLS}>{i.attempts}</td>
+                                  <td className={TD_CLS}><ProvenanceBadge origin={i.account_origin} /></td>
+                                </tr>
+                              ))}
+                            </tbody>
                           </table>
                         </TableRegion>
                       </article>

@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Sparkles,
   Lock,
   User as UserIcon,
   ArrowRight,
@@ -43,8 +42,8 @@ export const LoginPage: React.FC = () => {
       <div className="w-full max-w-md bg-white rounded-3xl shadow-lg border border-[#eadfd7] overflow-hidden">
         <div className="bg-[#fbf5f0] border-b border-[#eadfd7] p-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#d76b3e] flex items-center justify-center shadow-xs">
-              <Sparkles className="w-5 h-5 text-white" />
+            <div className="w-11 h-11 rounded-2xl bg-white border border-[#eadfd7] flex items-center justify-center p-1.5 shadow-xs">
+              <img src="/asura-mascot.png" alt="ASURA" className="w-full h-full object-contain" />
             </div>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight text-[#27211e]">

@@ -4,7 +4,6 @@ import {
   FileText,
   Loader2,
   RefreshCw,
-  Sparkles,
   RotateCcw,
   Save,
   BookOpen,
@@ -410,7 +409,7 @@ export const LecturerApprovalsPage: React.FC = () => {
               </div>
             ) : !selectedAiDraft ? (
               <div className="h-full flex flex-col items-center justify-center text-center gap-2 text-xs text-[#857870]">
-                <Sparkles className="w-6 h-6 text-[#d76b3e]" />
+                <img src="/asura-mascot.png" alt="ASURA" className="w-10 h-10 object-contain" />
                 <p>
                   Pilih salah satu dari 5 draf buatan AI terakhir di sidebar
                   kiri untuk menyesuaikan gaya bahasa dan melatih memori AI.

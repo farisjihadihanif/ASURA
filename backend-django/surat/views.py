@@ -317,6 +317,144 @@ def _finalize_ready_draft_in_worker(
         )
 
 
+_ACTIVE_DRAFTING_REQUEST_IDS: set[int] = set()
+_ACTIVE_DRAFTING_LOCK = threading.Lock()
+
+
+def _fallback_issue_from_payload(surat_request_id: int, reason: str = "") -> bool:
+    """Terbitkan surat memakai template resmi/pribadi jika LLM timeout/gagal atau worker terhenti di status SUBMITTED."""
+    from .services.pdf_generator_safe import _build_safe_official_fallback_body, clean_fakultas_name
+    from .services.custom_letter_ai import generate_custom_letter_body
+
+    surat_req = (
+        SuratRequest.objects.select_related(
+            "student",
+            "student__user",
+            "student__prodi",
+            "student__fakultas",
+            "requester_lecturer",
+            "requester_lecturer__user",
+            "requester_lecturer__prodi",
+            "requester_lecturer__fakultas",
+            "account_user",
+            "kode_surat",
+            "chat_thread",
+        )
+        .filter(pk=surat_request_id)
+        .first()
+    )
+    if surat_req is None or surat_req.status != SuratStatus.SUBMITTED:
+        return False
+
+    kode = str(getattr(surat_req.kode_surat, "kode_surat", "") or "").upper()
+    nama_surat = str(getattr(surat_req.kode_surat, "nama_surat", "Surat Resmi") or "Surat Resmi")
+    payload = dict(surat_req.payload_data) if isinstance(surat_req.payload_data, dict) else {}
+
+    if kode.startswith("CUSTOM"):
+        req_owner = surat_req.requester_profile or surat_req.account_user
+        body_text = generate_custom_letter_body(
+            req_owner,
+            payload_data=payload,
+            user_prompt_context=surat_req.user_prompt_context or nama_surat,
+            kode_surat=kode,
+        )
+        surat_req.ai_original_draft = body_text
+        surat_req.final_approved_content = body_text
+        surat_req.self_critique_score = 8
+        surat_req.revision_notes = []
+        surat_req.status = SuratStatus.APPROVED
+        surat_req.save(
+            update_fields=[
+                "ai_original_draft",
+                "final_approved_content",
+                "self_critique_score",
+                "revision_notes",
+                "status",
+            ]
+        )
+        SuratApproval.objects.filter(surat_request=surat_req).delete()
+        SuratAuditLog.objects.create(
+            surat_request=surat_req,
+            action_id="AI_FB_CUSTOM",
+            action=f"CUSTOM_FALLBACK_ISSUED: {reason}"[:255],
+        )
+        return True
+
+    if getattr(settings, "REQUIRE_MANUAL_APPROVAL", False):
+        return False
+
+    fak_obj = surat_req.requester_fakultas
+    prodi_obj = surat_req.requester_prodi
+    fakultas_clean = clean_fakultas_name(getattr(fak_obj, "nama_fakultas", "") or "Sains dan Teknologi")
+    prodi_nama = getattr(prodi_obj, "nama_prodi", "") or "-"
+    body_text = _build_safe_official_fallback_body(
+        kode_surat=kode,
+        nama_surat=nama_surat,
+        fakultas_clean=fakultas_clean,
+        prodi_mhs=prodi_nama,
+        payload=payload,
+    )
+    surat_req.ai_original_draft = body_text
+    surat_req.final_approved_content = body_text
+    surat_req.self_critique_score = 8
+    surat_req.revision_notes = []
+    surat_req.save(
+        update_fields=[
+            "ai_original_draft",
+            "final_approved_content",
+            "self_critique_score",
+            "revision_notes",
+        ]
+    )
+    SuratApproval.objects.filter(surat_request=surat_req).delete()
+    signer_obj = resolve_official_approver(surat_req.requester_profile, kode)
+    _execute_final_issuance_worker(
+        surat_request_id=surat_req.id,
+        signer_lecturer_id=getattr(signer_obj, "pk", None),
+        final_status=SuratStatus.APPROVED,
+    )
+    surat_req.refresh_from_db(fields=["status"])
+    if surat_req.status != SuratStatus.FAILED:
+        SuratAuditLog.objects.create(
+            surat_request=surat_req,
+            action_id="AI_FB_OFFICIAL",
+            action=f"OFFICIAL_FALLBACK_ISSUED: {reason}"[:255],
+        )
+        return True
+    return False
+
+
+def _recover_stuck_submitted_request(surat_req: Optional[SuratRequest]) -> Optional[SuratRequest]:
+    """Pulihkan otomatis surat yang tertahan terlalu lama di status SUBMITTED (mis. worker terhenti / restart server)."""
+    if surat_req is None or surat_req.status != SuratStatus.SUBMITTED:
+        return surat_req
+    created = getattr(surat_req, "created_at", None)
+    if not created:
+        return surat_req
+    age_seconds = (timezone.now() - created).total_seconds()
+    with _ACTIVE_DRAFTING_LOCK:
+        is_running = surat_req.id in _ACTIVE_DRAFTING_REQUEST_IDS
+    threshold = 65.0 if is_running else 28.0
+    if age_seconds < threshold:
+        return surat_req
+    with _ACTIVE_DRAFTING_LOCK:
+        if surat_req.id in _ACTIVE_DRAFTING_REQUEST_IDS and age_seconds < 65.0:
+            return surat_req
+        _ACTIVE_DRAFTING_REQUEST_IDS.add(surat_req.id)
+    try:
+        if _fallback_issue_from_payload(
+            surat_req.id,
+            reason=f"Auto-recovery SUBMITTED setelah {int(age_seconds)} detik",
+        ):
+            surat_req.refresh_from_db()
+    except Exception as rec_exc:
+        logger.warning("Gagal auto-recovery SuratRequest id=%s: %s", surat_req.id, rec_exc)
+    finally:
+        with _ACTIVE_DRAFTING_LOCK:
+            _ACTIVE_DRAFTING_REQUEST_IDS.discard(surat_req.id)
+    return surat_req
+
+
 def _execute_drafting_agent_worker(
     surat_request_id: int,
     user_prompt_context: str,
@@ -326,6 +464,8 @@ def _execute_drafting_agent_worker(
     dynamic_fields_dict: Optional[Dict[str, Any]] = None,
 ) -> None:
     close_old_connections()
+    with _ACTIVE_DRAFTING_LOCK:
+        _ACTIVE_DRAFTING_REQUEST_IDS.add(surat_request_id)
     try:
         surat_req_init = SuratRequest.objects.filter(pk=surat_request_id).first()
         initial_payload = (
@@ -376,13 +516,20 @@ def _execute_drafting_agent_worker(
 
         _finalize_ready_draft_in_worker(surat_req, draft_output, readiness, is_redraft=False)
     except (SuratAgentTimeoutError, SuratAgentRateLimitError) as exc:
-        _mark_surat_request_failed(surat_request_id, "AI_ERR_LIMIT", f"{type(exc).__name__}: {exc}")
+        logger.warning("LLM timeout/rate-limit pada surat id=%s, mencoba fallback template: %s", surat_request_id, exc)
+        if not _fallback_issue_from_payload(surat_request_id, f"{type(exc).__name__}: {exc}"):
+            _mark_surat_request_failed(surat_request_id, "AI_ERR_LIMIT", f"{type(exc).__name__}: {exc}")
     except SuratAgentError as exc:
-        _mark_surat_request_failed(surat_request_id, "AI_ERR_AGENT", f"{type(exc).__name__}: {exc}")
+        logger.warning("SuratAgentError pada surat id=%s, mencoba fallback template: %s", surat_request_id, exc)
+        if not _fallback_issue_from_payload(surat_request_id, f"{type(exc).__name__}: {exc}"):
+            _mark_surat_request_failed(surat_request_id, "AI_ERR_AGENT", f"{type(exc).__name__}: {exc}")
     except Exception as exc:
         logger.exception("Kesalahan tak terduga saat menyusun draf surat id=%s: %s", surat_request_id, exc)
-        _mark_surat_request_failed(surat_request_id, "AI_ERR_UNEXPECTED", f"{type(exc).__name__}: {exc}")
+        if not _fallback_issue_from_payload(surat_request_id, f"{type(exc).__name__}: {exc}"):
+            _mark_surat_request_failed(surat_request_id, "AI_ERR_UNEXPECTED", f"{type(exc).__name__}: {exc}")
     finally:
+        with _ACTIVE_DRAFTING_LOCK:
+            _ACTIVE_DRAFTING_REQUEST_IDS.discard(surat_request_id)
         close_old_connections()
 
 
@@ -1044,6 +1191,21 @@ class ChatSessionMessageAPIView(APIView):
         ]
 
         latest_req = thread.surat_requests.order_by("-created_at").first()
+        if latest_req is not None and latest_req.status == SuratStatus.SUBMITTED:
+            latest_req = _recover_stuck_submitted_request(latest_req)
+            if latest_req is not None and latest_req.status != SuratStatus.SUBMITTED:
+                messages = ChatMessage.objects.filter(thread=thread).order_by('created_at')
+                formatted_messages = [
+                    {
+                        "id": str(msg.id),
+                        "sender": msg.sender,
+                        "text": msg.message,
+                        "timestamp": msg.created_at.strftime("%H:%M") if msg.created_at else "",
+                        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+                        "slots_snapshot": msg.slots_snapshot,
+                    }
+                    for msg in messages
+                ]
         state = "READY_TO_DRAFT" if surat_is_complete else session_data.get("state", "COLLECTING_SLOTS")
         status_str = "ready_to_draft" if surat_is_complete else "success"
 
@@ -1523,6 +1685,12 @@ class SuratRequestDetailAPIView(RetrieveAPIView):
     permission_classes = [permissions.IsAuthenticated]
     authentication_classes = [CustomJWTAuthentication]
     serializer_class = SuratRequestDetailSerializer
+
+    def get_object(self):
+        obj = super().get_object()
+        if obj is not None and obj.status == SuratStatus.SUBMITTED:
+            obj = _recover_stuck_submitted_request(obj) or obj
+        return obj
 
     def get_queryset(self):
         user = self.request.user

@@ -4,7 +4,6 @@ import {
   FileText,
   MessageSquare,
   LogOut,
-  Sparkles,
   PanelLeftClose,
   Trash2,
   ArrowLeft,
@@ -48,7 +47,7 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
     >
       <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[#d76b3e]" />
+          <img src="/asura-mascot.png" alt="ASURA" className="w-6 h-6 rounded-lg object-contain shrink-0" />
           <span className="font-bold text-sm tracking-wide text-[#27211e]">ASURA</span>
         </div>
         {onCollapseSidebar && (

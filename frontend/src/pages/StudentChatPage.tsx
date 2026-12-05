@@ -5,7 +5,6 @@ import {
   Send,
   Paperclip,
   Menu,
-  Sparkles,
   CheckCircle2,
   Loader2,
   FileCheck2,
@@ -506,8 +505,12 @@ export const StudentChatPage: React.FC = () => {
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 ? (
               <div className="py-14 text-center space-y-5">
-                <div className="w-12 h-12 rounded-2xl bg-[#fbf5f0] border border-[#eadfd7] text-[#d76b3e] mx-auto flex items-center justify-center">
-                  <Sparkles className="w-6 h-6" />
+                <div className="w-16 h-16 rounded-2xl bg-[#fbf5f0] border border-[#eadfd7] mx-auto flex items-center justify-center p-2 shadow-xs">
+                  <img
+                    src="/asura-mascot.png"
+                    alt="Maskot ASURA"
+                    className="w-full h-full object-contain"
+                  />
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-[#27211e]">
@@ -564,8 +567,12 @@ export const StudentChatPage: React.FC = () => {
                     key={msg.id}
                     className="flex items-start gap-3 justify-start"
                   >
-                    <div className="w-7 h-7 rounded-lg bg-[#f7eee8] border border-[#eadfd7] flex items-center justify-center shrink-0 mt-0.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#d76b3e]" />
+                    <div className="w-8 h-8 rounded-xl bg-[#fbf5f0] border border-[#eadfd7] flex items-center justify-center shrink-0 mt-0.5 p-1 overflow-hidden">
+                      <img
+                        src="/asura-mascot.png"
+                        alt="ASURA"
+                        className="w-full h-full object-contain"
+                      />
                     </div>
                     <div className="max-w-[85%] text-[#27211e] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap pt-1">
                       <RichMessageText
@@ -626,8 +633,14 @@ export const StudentChatPage: React.FC = () => {
                 </button>
               </div>
             )}
-            {/* Kartu Status & Opsi PDF / Email / Print setelah Terbit */}
-            {latestRequest && (
+            {/* Kartu Status & Opsi PDF / Email / Print setelah Terbit (sembunyikan kartu lama saat mengumpulkan data surat baru) */}
+            {latestRequest &&
+              !(
+                detectedIntent &&
+                ["APPROVED", "SENT", "PRINTED", "REJECTED", "FAILED"].includes(
+                  latestRequest.status,
+                )
+              ) && (
               <div className="pl-10">
                 <SuratActionCard
                   suratRequest={latestRequest}
