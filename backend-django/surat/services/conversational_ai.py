@@ -62,11 +62,75 @@ def get_catalog_summary_lines() -> List[str]:
         lines.append(f"- {st.nama_surat}")
     lines.append("- Di luar katalog kampus: Surat Umum (ASURA Created) — tidak ada katalog tetap, bebas buat surat apa saja sesuai kebutuhan lewat chat.")
     return lines
+def _build_factual_status_reply(latest_request_info: Dict[str, Any] = None) -> str:
+    """Bangun balasan faktual berbasis status database asli agar AI tidak pernah mengarang penerbitan surat."""
+    info = latest_request_info or {}
+    nama_surat = str(info.get("nama_surat") or "surat Anda").strip()
+    status_val = str(info.get("status") or "").upper()
+    nomor = str(info.get("nomor_surat") or "").strip()
+    is_custom = bool(info.get("is_custom"))
+
+    if status_val in ("SUBMITTED", "PENDING_APPROVAL", "IN_REVIEW"):
+        return (
+            f"Permohonan **{nama_surat}** Anda saat ini masih dalam proses penyusunan draf "
+            f"{'dan persiapan PDF' if is_custom else 'dan penerbitan nomor resmi'}. "
+            "Mohon tunggu beberapa detik — kartu tindakan (**Lihat PDF**, **Kirim ke Email**, dan **Cetak ke Printer**) "
+            "akan muncul otomatis di bawah ini segera setelah selesai."
+        )
+    if status_val in ("APPROVED", "SENT", "PRINTED"):
+        nomor_txt = f" dengan nomor resmi **{nomor}**" if (nomor and not is_custom) else ""
+        return (
+            f"Permohonan **{nama_surat}** Anda sudah selesai terbit{nomor_txt}. "
+            "Silakan gunakan tombol **Lihat PDF**, **Kirim ke Email**, atau **Cetak ke Printer** pada kartu status di bawah chat ini."
+        )
+    if status_val in ("FAILED", "REJECTED", "REVISION_REQUIRED"):
+        return (
+            f"Permohonan **{nama_surat}** sebelumnya belum berhasil diterbitkan (status: {status_val}). "
+            "Silakan sebutkan kembali jenis surat yang ingin Anda buat agar ASURA dapat memprosesnya ulang."
+        )
+    return (
+        "Saat ini belum ada surat baru yang sedang diproses pada percakapan ini. "
+        "Silakan sebutkan jenis surat yang ingin Anda buat beserta keperluannya."
+    )
+
+
+def _guard_against_fake_issuance(text: str, latest_request_info: Dict[str, Any] = None) -> str:
+    """Cegah halusinasi LLM yang meniru pesan 'Surat Resmi Anda Telah Terbit' atau mengarang nomor surat /Un.02/."""
+    if not text:
+        return ""
+    low = text.lower()
+    info = latest_request_info or {}
+    real_nomor = str(info.get("nomor_surat") or "").strip()
+    real_status = str(info.get("status") or "").upper()
+
+    claims_issued = (
+        "surat resmi anda telah terbit" in low
+        or "surat umum anda telah selesai" in low
+        or ("nomor resmi:" in low and "penandatangan:" in low)
+    )
+    mentioned_numbers = re.findall(r"(?:B-)?\d{2,4}/Un\.02/[A-Za-z0-9./-]+", text)
+
+    has_fake_number = False
+    if mentioned_numbers:
+        if not real_nomor or real_status not in ("APPROVED", "SENT", "PRINTED"):
+            has_fake_number = True
+        else:
+            for num in mentioned_numbers:
+                if num.strip() != real_nomor:
+                    has_fake_number = True
+                    break
+
+    if claims_issued or has_fake_number:
+        return _build_factual_status_reply(info)
+    return text
+
+
 def generate_conversational_reply(
     user_message: str = "",
     history_messages: List[Dict[str, str]] = None,
     student_info: Dict[str, Any] = None,
     can_access_campus: bool = True,
+    latest_request_info: Dict[str, Any] = None,
 ) -> str:
     catalog_lines = get_catalog_summary_lines()
     catalog_text = "\n".join(catalog_lines) if catalog_lines else "- Surat Keterangan Masih Kuliah"
@@ -91,6 +155,14 @@ def generate_conversational_reply(
             f"NIM={student_info.get('nim', '-')}, Prodi={student_info.get('prodi', '-')}, "
             f"Semester={student_info.get('semester', '-')}."
         )
+    req_ctx = ""
+    if latest_request_info:
+        req_ctx = (
+            f"Status surat terakhir di database (FAKTUAL): "
+            f"Jenis={latest_request_info.get('nama_surat', '-')}, "
+            f"Status={latest_request_info.get('status', '-')}, "
+            f"NomorResmi={latest_request_info.get('nomor_surat') or '(belum terbit)'}."
+        )
     if not can_access_campus:
         system_instruction = (
             "Kamu adalah ASURA, asisten pembuatan surat yang sigap, jelas, dan membantu.\n"
@@ -103,7 +175,8 @@ def generate_conversational_reply(
             "1. Jawab langsung ke inti pertanyaan secara ringkas dan jelas, tanpa kalimat pembuka klise AI.\n"
             "2. DILARANG menggunakan emoji atau emotikon.\n"
             "3. DILARANG menampilkan kode internal surat dalam tanda kurung atau singkatan kode sistem (seperti SK-MK, SI-MAG, SI-PKL, CUSTOM-UMUM) kepada pengguna; selalu sebutkan nama surat lengkapnya saja.\n"
-            "4. Jelaskan dengan jujur jenis surat non-kampus/custom apa saja yang bisa langsung dibuat sekarang, dan sebutkan singkat bahwa surat resmi kampus memerlukan akun mahasiswa UIN terverifikasi."
+            "4. Jelaskan dengan jujur jenis surat non-kampus/custom apa saja yang bisa langsung dibuat sekarang, dan sebutkan singkat bahwa surat resmi kampus memerlukan akun mahasiswa UIN terverifikasi.\n"
+            "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat, mengarang nama penandatangan, atau mengklaim surat sudah terbit jika status database belum APPROVED."
         )
     else:
         system_instruction = (
@@ -119,13 +192,15 @@ def generate_conversational_reply(
             "1. Jawab langsung ke inti pertanyaan mahasiswa secara natural, tanpa kalimat pembuka klise AI.\n"
             "2. DILARANG menggunakan emoji atau emotikon.\n"
             "3. DILARANG menampilkan kode internal surat dalam tanda kurung atau singkatan kode sistem (seperti SK-MK, SI-MAG, SI-PKL, CUSTOM-UMUM) kepada pengguna; selalu sebutkan nama surat lengkapnya saja.\n"
-            "4. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan."
+            "4. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan.\n"
+            "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat (/Un.02/...), mengarang nama penandatangan, atau mengklaim surat sudah terbit padahal status database masih SUBMITTED/diproses. Penerbitan surat hanya dilakukan otomatis oleh sistem backend, bukan lewat teks percakapan."
         )
     msg_clean = (user_message or "").strip() or "Halo"
     prompt = (
-        f"Riwayat chat:\n{history_text}\n\n"
-        f"Pesan mahasiswa: {msg_clean}\n\n"
-        "Jawab langsung dan membantu:"
+        (f"{req_ctx}\n\n" if req_ctx else "")
+        + f"Riwayat chat:\n{history_text}\n\n"
+        + f"Pesan mahasiswa: {msg_clean}\n\n"
+        + "Jawab langsung, jujur sesuai status database, dan membantu:"
     )
     try:
         from .llm_client import generate_llm_response, has_any_llm_api_key
@@ -146,6 +221,7 @@ def generate_conversational_reply(
                 ],
             )
             out_text = strip_internal_surat_codes(strip_emojis(getattr(resp, "text", "") or ""))
+            out_text = _guard_against_fake_issuance(out_text, latest_request_info=latest_request_info)
             if out_text:
                 return out_text
     except Exception:

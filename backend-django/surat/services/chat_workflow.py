@@ -359,7 +359,63 @@ def handle_incoming_chat_with_redis(
 
         elif router_result.category == IntentCategoryEnum.GREETING_OR_CHITCHAT:
             try:
-                from .conversational_ai import generate_conversational_reply
+                from .conversational_ai import generate_conversational_reply, _build_factual_status_reply
+
+                _latest_req = None
+                _latest_req_info = None
+                if thread_obj is not None:
+                    try:
+                        _latest_req = (
+                            thread_obj.surat_requests.select_related('kode_surat')
+                            .order_by('-created_at')
+                            .first()
+                        )
+                        if _latest_req is not None and _latest_req.status == 'SUBMITTED':
+                            try:
+                                from surat.views import _recover_stuck_submitted_request
+                                _latest_req = _recover_stuck_submitted_request(_latest_req) or _latest_req
+                            except Exception:
+                                pass
+                        if _latest_req is not None:
+                            _kode_lr = str(getattr(_latest_req.kode_surat, 'kode_surat', '') or '').upper()
+                            _latest_req_info = {
+                                'id': _latest_req.id,
+                                'kode_surat': _kode_lr,
+                                'nama_surat': getattr(_latest_req.kode_surat, 'nama_surat', 'Surat'),
+                                'status': _latest_req.status,
+                                'nomor_surat': _latest_req.nomor_surat_resmi or '',
+                                'is_custom': _kode_lr.startswith('CUSTOM'),
+                            }
+                    except Exception:
+                        _latest_req_info = None
+
+                # Jalur deterministik bila pengguna menanyakan status/kelambatan surat yang baru diajukan
+                _low_q = cleaned_msg.lower()
+                _is_status_ping = any(
+                    k in _low_q
+                    for k in (
+                        'mana surat',
+                        'kok lama',
+                        'lama bgt',
+                        'lama banget',
+                        'belum muncul',
+                        'blm muncul',
+                        'ga muncul',
+                        'gak muncul',
+                        'ga ada opsi',
+                        'gak ada opsi',
+                        'mana pdf',
+                        'status surat',
+                        'suratnya mana',
+                        'belum terbit',
+                        'blm terbit',
+                        'masih loading',
+                        'masih proses',
+                    )
+                )
+                if _is_status_ping and _latest_req_info is not None:
+                    return _build_factual_status_reply(_latest_req_info)
+
                 _hist = (
                     list(thread_obj.messages.order_by('created_at').values('sender', 'message'))
                     if thread_obj else []
@@ -394,6 +450,7 @@ def handle_incoming_chat_with_redis(
                     history_messages=_hist,
                     student_info=_stu,
                     can_access_campus=_can_campus,
+                    latest_request_info=_latest_req_info,
                 )
                 if _smart:
                     return _smart

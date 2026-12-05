@@ -428,10 +428,11 @@ def format_out_of_context_response(user_message: str = "") -> str:
     cleaned = user_message.strip()
     snippet = f" ('{cleaned[:45]}...')" if len(cleaned) > 45 else (f" ('{cleaned}')" if cleaned else "")
     return (
-        f"Pesan atau pertanyaan yang Anda sampaikan{snippet} berada di luar konteks layanan administrasi persuratan akademik. "
-        "Sistem asisten AI ini dikhususkan untuk melayani pembuatan 10 jenis surat dinas resmi di lingkungan perguruan tinggi "
-        "(seperti Surat Rekomendasi Magang, Surat Pengantar Riset TA, Surat Keterangan Aktif Kuliah, dan lainnya).\n\n"
-        "Silakan ajukan permohonan surat dinas yang Anda butuhkan atau unggah dokumen pendukung resmi (seperti Letter of Acceptance atau TOR) untuk memulai."
+        f"Pesan yang Anda sampaikan{snippet} berada di luar konteks layanan persuratan ASURA. "
+        "ASURA melayani pembuatan 13 jenis surat resmi kampus UIN Sunan Kalijaga Yogyakarta "
+        "(seperti Surat Keterangan Masih Kuliah, Surat Permohonan Izin Magang, Surat Keterangan Berkelakuan Baik, dan lainnya) "
+        "serta Surat Umum (ASURA Created) sesuai kebutuhan Anda.\n\n"
+        "Silakan sebutkan jenis surat yang ingin Anda buat atau unggah dokumen pendukung untuk memulai."
     )
 
 

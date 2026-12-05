@@ -114,6 +114,23 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
                 "kok suratnya",
                 "isi suratnya salah",
                 "isi suratnya ngaco",
+                "mana surat",
+                "suratnya mana",
+                "kok lama",
+                "lama bgt",
+                "lama banget",
+                "belum muncul",
+                "blm muncul",
+                "ga muncul",
+                "gak muncul",
+                "ga ada opsi",
+                "gak ada opsi",
+                "mana pdf",
+                "status surat",
+                "belum terbit",
+                "blm terbit",
+                "masih loading",
+                "masih proses",
             )
         ):
             return IntentRouterOutput(
