@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
+from django.db.models import Q
 
 from accounts.models import Course, Department, Faculty, Lecturer, Student, StudentCourse, User
 from accounts.campus_master import (
@@ -31,7 +32,7 @@ DEFAULT_PW_HASH = make_password("asura123")
 
 
 def _upsert_user(nip_nim: str, nama: str, role: str) -> User:
-    user = User.objects.filter(nip_nim=nip_nim).first()
+    user = User.objects.filter(Q(nip_nim=nip_nim) | Q(id=nip_nim)).first()
     if user is None:
         user = User.objects.create(
             id=nip_nim,
@@ -41,60 +42,83 @@ def _upsert_user(nip_nim: str, nama: str, role: str) -> User:
             password=DEFAULT_PW_HASH,
             account_origin=User.AccountOrigin.SEED_IMPORT,
         )
-    elif (
-        user.account_origin == User.AccountOrigin.UNKNOWN
-        and has_deterministic_seed_signature(user)
-    ):
-        user.account_origin = User.AccountOrigin.SEED_IMPORT
-        user.save(update_fields=["account_origin"])
+    else:
+        changed = []
+        if not user.nip_nim:
+            user.nip_nim = nip_nim
+            changed.append("nip_nim")
+        if (
+            user.account_origin == User.AccountOrigin.UNKNOWN
+            and has_deterministic_seed_signature(user)
+        ):
+            user.account_origin = User.AccountOrigin.SEED_IMPORT
+            changed.append("account_origin")
+        if changed:
+            user.save(update_fields=changed)
     return user
 
 
 def _migrate_legacy_fake_faculties():
-    """Pindahkan data yang masih menempel di fakultas dummy lama (FT/FK) ke fakultas resmi UIN."""
+    """Pindahkan data yang masih menempel di fakultas/prodi dummy lama (FT/FK/FST-TE/FST-AG) ke data resmi UIN."""
     fst = Faculty.objects.filter(id="FST").first()
     fst_if = Department.objects.filter(id="FST-IF").first()
     if not fst or not fst_if:
         return
 
     legacy_fac_ids = ("FT", "FK")
-    for stu in Student.objects.filter(fakultas_id__in=legacy_fac_ids).select_related("user"):
-        target_fac, target_dept = fst, fst_if
-        parsed = parse_nim(stu.nim)
-        if parsed:
-            for kode_fak, fak_id, _fn, prodis in FACULTIES:
-                if kode_fak == parsed["kode_fakultas"]:
-                    fac_obj = Faculty.objects.filter(id=fak_id).first()
-                    if fac_obj:
-                        target_fac = fac_obj
-                        for kp, pid, _pn, _ab in prodis:
-                            if kp == parsed["kode_prodi"]:
-                                dept_obj = Department.objects.filter(id=pid).first()
-                                if dept_obj:
-                                    target_dept = dept_obj
-                                    break
-                        else:
-                            first_d = Department.objects.filter(fakultas=fac_obj).first()
-                            if first_d:
-                                target_dept = first_d
-                    break
-        stu.fakultas = target_fac
-        stu.prodi = target_dept
-        if stu.nim == FARIS_NIM and stu.status_beasiswa_aktif:
-            stu.status_beasiswa_aktif = False
-            stu.nama_beasiswa_aktif = None
-            stu.save(update_fields=["fakultas", "prodi", "status_beasiswa_aktif", "nama_beasiswa_aktif"])
-        else:
-            stu.save(update_fields=["fakultas", "prodi"])
+    valid_prodi_ids = {pid for _kf, _fid, _fn, prodis in FACULTIES for _kp, pid, _pn, _ab in prodis}
+    legacy_dept_ids = list(
+        Department.objects.filter(
+            Q(fakultas_id__in=legacy_fac_ids) | ~Q(id__in=valid_prodi_ids)
+        ).values_list("id", flat=True)
+    )
 
-    Lecturer.objects.filter(fakultas_id__in=legacy_fac_ids).update(fakultas=fst, prodi=fst_if)
-    try:
-        from surat.models import SuratNumberCounter
-        SuratNumberCounter.objects.filter(fakultas_id__in=legacy_fac_ids).update(fakultas=None, prodi=None)
-    except Exception:
-        pass
+    if legacy_dept_ids:
+        for stu in Student.objects.filter(
+            Q(fakultas_id__in=legacy_fac_ids) | Q(prodi_id__in=legacy_dept_ids)
+        ).select_related("user"):
+            target_fac, target_dept = fst, fst_if
+            parsed = parse_nim(stu.nim)
+            if parsed:
+                for kode_fak, fak_id, _fn, prodis in FACULTIES:
+                    if kode_fak == parsed["kode_fakultas"]:
+                        fac_obj = Faculty.objects.filter(id=fak_id).first()
+                        if fac_obj:
+                            target_fac = fac_obj
+                            for kp, pid, _pn, _ab in prodis:
+                                if kp == parsed["kode_prodi"]:
+                                    dept_obj = Department.objects.filter(id=pid).first()
+                                    if dept_obj:
+                                        target_dept = dept_obj
+                                        break
+                            else:
+                                first_d = Department.objects.filter(fakultas=fac_obj, id__in=valid_prodi_ids).first()
+                                if first_d:
+                                    target_dept = first_d
+                        break
+            stu.fakultas = target_fac
+            stu.prodi = target_dept
+            if stu.nim == FARIS_NIM and stu.status_beasiswa_aktif:
+                stu.status_beasiswa_aktif = False
+                stu.nama_beasiswa_aktif = None
+                stu.save(update_fields=["fakultas", "prodi", "status_beasiswa_aktif", "nama_beasiswa_aktif"])
+            else:
+                stu.save(update_fields=["fakultas", "prodi"])
 
-    Department.objects.filter(fakultas_id__in=legacy_fac_ids).delete()
+        Lecturer.objects.filter(
+            Q(fakultas_id__in=legacy_fac_ids) | Q(prodi_id__in=legacy_dept_ids)
+        ).update(fakultas=fst, prodi=fst_if)
+
+        try:
+            from surat.models import SuratNumberCounter
+            SuratNumberCounter.objects.filter(
+                Q(fakultas_id__in=legacy_fac_ids) | Q(prodi_id__in=legacy_dept_ids)
+            ).update(fakultas=None, prodi=None)
+        except Exception:
+            pass
+
+        Department.objects.filter(id__in=legacy_dept_ids).delete()
+
     Faculty.objects.filter(id__in=legacy_fac_ids).delete()
 
 
@@ -193,10 +217,20 @@ class Command(BaseCommand):
                         user.nama = nama
                         user.save(update_fields=["nama"])
 
-                    lec, _ = Lecturer.objects.update_or_create(
-                        nip=nip,
-                        defaults={"user": user, "fakultas": faculty, "prodi": dept},
-                    )
+                    lec = Lecturer.objects.filter(user=user).first() or Lecturer.objects.filter(id=f"L-{nip}").first()
+                    if lec is None:
+                        lec = Lecturer.objects.create(
+                            id=f"L-{nip}",
+                            user=user,
+                            fakultas=faculty,
+                            prodi=dept,
+                            jabatan_struktural=[],
+                        )
+                    else:
+                        lec.user = user
+                        lec.fakultas = faculty
+                        lec.prodi = dept
+                        lec.save(update_fields=["user", "fakultas", "prodi"])
                     lecturers.append(lec)
                     n_lec += 1
 
@@ -242,7 +276,7 @@ class Command(BaseCommand):
                             n_stu += 1
                             continue
 
-                        user = _upsert_user(nim, nama, "STUDENT")
+                        user = existing_student.user if existing_student else _upsert_user(nim, nama, "STUDENT")
                         student, _ = Student.objects.update_or_create(
                             nim=nim,
                             defaults={
@@ -297,9 +331,8 @@ class Command(BaseCommand):
                 kabag_tu.save(update_fields=["jabatan_struktural"])
                 faculty.dekan = dekan
                 faculty.wadek_1 = first_prodi_pool[0]
-                faculty.wadek_2 = kabag_tu
                 faculty.wadek_3 = kabag_tu
-                faculty.save(update_fields=["dekan", "wadek_1", "wadek_2", "wadek_3"])
+                faculty.save(update_fields=["dekan", "wadek_1", "wadek_3"])
 
         _migrate_legacy_fake_faculties()
 
@@ -309,7 +342,7 @@ class Command(BaseCommand):
                 user__account_origin=User.AccountOrigin.SEED_IMPORT,
                 user__email="",
                 user__google_sub__isnull=True,
-                surat_requests__isnull=True,
+                requests__isnull=True,
             )
             .values_list("user_id", flat=True)
         )
