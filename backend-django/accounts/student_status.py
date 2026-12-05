@@ -100,7 +100,7 @@ def _resolve_faculty_and_department_for_nim(nim: str) -> tuple[Faculty | None, D
                     if dept:
                         return faculty, dept
     dept = (
-        Department.objects.select_related("fakultas").filter(pk="FT-TIF").first()
+        Department.objects.select_related("fakultas").filter(pk="FST-IF").first()
         or Department.objects.select_related("fakultas").order_by("pk").first()
     )
     if dept:
@@ -127,6 +127,12 @@ def ensure_student_profile(user: User) -> Student | None:
         if not user.nip_nim:
             user.nip_nim = existing.nim
             user.save(update_fields=["nip_nim"])
+        if existing.fakultas_id in ("FT", "FK"):
+            fac_new, dept_new = _resolve_faculty_and_department_for_nim(existing.nim)
+            if fac_new and dept_new and fac_new.pk not in ("FT", "FK"):
+                existing.fakultas = fac_new
+                existing.prodi = dept_new
+                existing.save(update_fields=["fakultas", "prodi"])
         return existing
 
     nim = extract_nim_from_user(user)
@@ -164,7 +170,13 @@ def ensure_student_profile(user: User) -> Student | None:
         tahun_akademik, tahun_masuk, semester_aktif = academic_year_and_semester(angkatan)
         semester_aktif = max(1, min(semester_aktif, 8))
         is_faris_nim = nim == FARIS_NIM
-        est_sks = 114 if is_faris_nim else min(132, max(18, (semester_aktif - 1) * 19))
+        is_pascasarjana = bool(parsed and parsed.get("kode_jenjang") in ("20", "30"))
+        if is_faris_nim:
+            est_sks = 114
+        elif is_pascasarjana:
+            est_sks = min(42, max(12, (semester_aktif - 1) * 14))
+        else:
+            est_sks = min(132, max(18, (semester_aktif - 1) * 19))
 
         lecturers = list(
             Lecturer.objects.filter(prodi=dept, user__is_active=True).order_by("pk")[:3]
@@ -192,8 +204,8 @@ def ensure_student_profile(user: User) -> Student | None:
             total_sks_lulus=est_sks,
             catatan_pelanggaran_etik=False,
             status_disiplin_kampus=True,
-            status_beasiswa_aktif=is_faris_nim,
-            nama_beasiswa_aktif="Beasiswa Aktif" if is_faris_nim else None,
+            status_beasiswa_aktif=False,
+            nama_beasiswa_aktif=None,
             status_krs_skripsi=False,
             dosen_pembimbing_akademik=pa,
             dosen_pembimbing_skripsi=dosbing,

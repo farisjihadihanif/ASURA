@@ -17,6 +17,38 @@ export interface RegistrationOtpChallenge {
   expires_in: number;
 }
 
+export interface SiaCaptchaChallenge {
+  status: string;
+  sia_session_id: string;
+  captcha_image_data_uri: string;
+  expires_in: number;
+  nim: string;
+}
+
+export interface SiaSyncResponse {
+  status: string;
+  message: string;
+  synced_data: {
+    nim: string;
+    nama: string;
+    prodi: string;
+    fakultas: string;
+    jenjang: string;
+    semester_aktif: number;
+    tahun_akademik: string;
+    ipk_kumulatif: number;
+    total_sks_lulus: number;
+    sks_ambil: number;
+    status_akademik: string;
+    status_pembayaran_ukt: string;
+    status_beasiswa_aktif: boolean;
+    nama_beasiswa_aktif: string;
+    status_krs_skripsi: boolean;
+    jumlah_mk_krs_aktif: number;
+  };
+  user: User;
+}
+
 export interface SavedAccount {
   id: string;
   nama: string;
@@ -207,6 +239,24 @@ export const authService = {
       "/api/accounts/me/password/",
       payload,
     );
+    return response.data;
+  },
+
+  async requestSiaCaptcha(): Promise<SiaCaptchaChallenge> {
+    const response = await api.post<SiaCaptchaChallenge>("/api/accounts/me/sia/captcha/");
+    return response.data;
+  },
+
+  async syncSiaAcademicData(payload: {
+    sia_session_id: string;
+    password: string;
+    captcha: string;
+  }): Promise<SiaSyncResponse> {
+    const response = await api.post<SiaSyncResponse>("/api/accounts/me/sia/sync/", payload);
+    if (response.data?.user) {
+      localStorage.setItem("asura_user_info", JSON.stringify(response.data.user));
+      snapshotActive();
+    }
     return response.data;
   },
 

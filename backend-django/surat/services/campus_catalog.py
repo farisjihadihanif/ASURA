@@ -1,20 +1,14 @@
 from typing import List, Dict, Any
-# Surat yang disetujui Dekan. Selain ini, semua surat kampus disetujui Ketua Program Studi.
-DEKAN_SURAT_CODES = {"SK-MK", "SK-UKT"}
+
+# Surat kampus yang ditandatangani langsung oleh Dekan (sesuai template autosurat.uin-suka.ac.id).
+DEKAN_SURAT_CODES = {"SK-MK", "SI-MAG", "SI-PKL"}
+
+# Tepat 13 jenis surat resmi sesuai menu "Surat Keluar Mahasiswa -> Buat Surat" di autosurat.uin-suka.ac.id
 CAMPUS_SURAT_CATALOG: List[Dict[str, Any]] = [
-    # Grup Surat Keterangan
+    # 1-6: Surat Keterangan
     {
         "kode_surat": "SK-MK",
         "nama_surat": "Surat Keterangan Masih Kuliah",
-        "kategori": "Surat Keterangan",
-        "is_auto_approval": True,
-        "required_payload_fields": [
-            {"field": "keperluan_surat", "label": "Keperluan Surat", "type": "string"},
-        ],
-    },
-    {
-        "kode_surat": "SK-UKT",
-        "nama_surat": "Surat Keterangan Pembayaran UKT",
         "kategori": "Surat Keterangan",
         "is_auto_approval": True,
         "required_payload_fields": [
@@ -68,7 +62,7 @@ CAMPUS_SURAT_CATALOG: List[Dict[str, Any]] = [
             {"field": "keperluan_surat", "label": "Keperluan Surat", "type": "string"},
         ],
     },
-    # Grup Surat Izin & Rekomendasi
+    # 7-13: Surat Permohonan Izin & Rekomendasi
     {
         "kode_surat": "SI-TL",
         "nama_surat": "Surat Permohonan Izin Tugas Lapangan",
@@ -144,20 +138,14 @@ CAMPUS_SURAT_CATALOG: List[Dict[str, Any]] = [
             {"field": "judul_penelitian", "label": "Judul Penelitian", "type": "string"},
         ],
     },
-    {
-        "kode_surat": "SR-BEA",
-        "nama_surat": "Surat Rekomendasi Beasiswa",
-        "kategori": "Surat Rekomendasi",
-        "is_auto_approval": True,
-        "required_payload_fields": [
-            {"field": "nama_beasiswa", "label": "Nama Program Beasiswa", "type": "string"},
-            {"field": "instansi_tujuan", "label": "Penyelenggara Beasiswa", "type": "string"},
-        ],
-    },
+]
+
+# Kategori di luar katalog resmi autosurat.uin-suka.ac.id: Surat Umum (ASURA Created)
+CUSTOM_SURAT_TYPES: List[Dict[str, Any]] = [
     {
         "kode_surat": "CUSTOM-UMUM",
-        "nama_surat": "Surat Permohonan / Keterangan Lainnya",
-        "kategori": "Surat Umum",
+        "nama_surat": "Surat Umum (ASURA Created)",
+        "kategori": "Surat Umum (ASURA Created)",
         "is_auto_approval": True,
         "required_payload_fields": [
             {"field": "judul_surat", "label": "Jenis / Perihal Surat", "type": "string"},
@@ -165,9 +153,22 @@ CAMPUS_SURAT_CATALOG: List[Dict[str, Any]] = [
             {"field": "keperluan_surat", "label": "Keperluan / Detail Isi Surat", "type": "string"},
         ],
     },
+    {
+        "kode_surat": "CUSTOM-SAKIT",
+        "nama_surat": "Surat Izin Sakit (ASURA Created)",
+        "kategori": "Surat Umum (ASURA Created)",
+        "is_auto_approval": True,
+        "required_payload_fields": [
+            {"field": "dosen_tujuan", "label": "Penerima / Dosen Tujuan", "type": "string"},
+            {"field": "mata_kuliah_kegiatan", "label": "Mata Kuliah / Kegiatan", "type": "string"},
+            {"field": "tanggal_izin", "label": "Tanggal Izin", "type": "string"},
+        ],
+    },
 ]
-CATALOG_CODES = [item["kode_surat"] for item in CAMPUS_SURAT_CATALOG]
 
+# Daftar kode katalog resmi kampus (tepat 13 surat sesuai autosurat.uin-suka.ac.id)
+CATALOG_CODES = [item["kode_surat"] for item in CAMPUS_SURAT_CATALOG]
+ALL_MANAGED_CODES = CATALOG_CODES + [item["kode_surat"] for item in CUSTOM_SURAT_TYPES]
 
 _CATALOG_SYNCED = False
 
@@ -177,10 +178,10 @@ def ensure_campus_surat_types(force: bool = False) -> None:
     from surat.models import SuratType
 
     if _CATALOG_SYNCED and not force:
-        if SuratType.objects.filter(kode_surat__in=CATALOG_CODES).count() == len(CATALOG_CODES):
+        if SuratType.objects.filter(kode_surat__in=ALL_MANAGED_CODES).count() == len(ALL_MANAGED_CODES):
             return
 
-    for item in CAMPUS_SURAT_CATALOG:
+    for item in CAMPUS_SURAT_CATALOG + CUSTOM_SURAT_TYPES:
         SuratType.objects.update_or_create(
             kode_surat=item["kode_surat"],
             defaults={

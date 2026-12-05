@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Camera, CheckCircle2, Crop, GraduationCap, KeyRound, Lock, Save, ShieldAlert, Trash2, X } from "lucide-react";
+import { ArrowLeft, Camera, CheckCircle2, Crop, GraduationCap, KeyRound, Lock, RefreshCw, Save, ShieldAlert, Trash2, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import authService from "../services/authService";
 import { extractErrorMessage } from "../services/api";
 import {
   SELF_ACCOUNT_DELETE_CONFIRMATION,
@@ -18,7 +19,7 @@ function getInitials(name?: string) {
 }
 
 export default function AccountSettingsPage() {
-  const { user, updateProfile, changePassword, deleteAccount } = useAuth();
+  const { user, updateProfile, changePassword, deleteAccount, refreshUser } = useAuth();
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -43,6 +44,17 @@ export default function AccountSettingsPage() {
   const [confirmation, setConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
+
+  // State Sinkronisasi Langsung SIA UIN Sunan Kalijaga (akademik.uin-suka.ac.id)
+  const [siaOpen, setSiaOpen] = useState(false);
+  const [siaLoadingCaptcha, setSiaLoadingCaptcha] = useState(false);
+  const [siaSyncing, setSiaSyncing] = useState(false);
+  const [siaSessionId, setSiaSessionId] = useState("");
+  const [siaCaptchaImg, setSiaCaptchaImg] = useState("");
+  const [siaPassword, setSiaPassword] = useState("");
+  const [siaCaptchaInput, setSiaCaptchaInput] = useState("");
+  const [siaError, setSiaError] = useState("");
+  const [siaNotice, setSiaNotice] = useState("");
 
   useEffect(() => {
     if (user) {
@@ -141,6 +153,66 @@ export default function AccountSettingsPage() {
       setError(extractErrorMessage(deleteError, "Akun belum dihapus. Coba lagi."));
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const loadSiaCaptcha = async () => {
+    setSiaLoadingCaptcha(true);
+    setSiaError("");
+    setSiaCaptchaInput("");
+    try {
+      const challenge = await authService.requestSiaCaptcha();
+      setSiaSessionId(challenge.sia_session_id);
+      setSiaCaptchaImg(challenge.captcha_image_data_uri);
+    } catch (siaErr) {
+      setSiaError(
+        extractErrorMessage(
+          siaErr,
+          "Gagal memuat CAPTCHA dari akademik.uin-suka.ac.id. Coba muat ulang.",
+        ),
+      );
+    } finally {
+      setSiaLoadingCaptcha(false);
+    }
+  };
+
+  const handleOpenSiaSync = () => {
+    setSiaOpen(true);
+    setSiaNotice("");
+    setSiaError("");
+    setSiaPassword("");
+    setSiaCaptchaInput("");
+    void loadSiaCaptcha();
+  };
+
+  const handleSubmitSiaSync = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!siaSessionId || !siaPassword || !siaCaptchaInput.trim()) return;
+    setSiaSyncing(true);
+    setSiaError("");
+    setSiaNotice("");
+    try {
+      const res = await authService.syncSiaAcademicData({
+        sia_session_id: siaSessionId,
+        password: siaPassword,
+        captcha: siaCaptchaInput.trim(),
+      });
+      setSiaPassword("");
+      setSiaCaptchaInput("");
+      setSiaOpen(false);
+      setSiaNotice(res.message || "Data akademik berhasil disinkronkan dari SIA UIN Sunan Kalijaga.");
+      await refreshUser();
+    } catch (syncErr) {
+      setSiaError(
+        extractErrorMessage(
+          syncErr,
+          "Sinkronisasi SIA gagal. Periksa kata sandi SIA dan kode CAPTCHA.",
+        ),
+      );
+      setSiaCaptchaInput("");
+      void loadSiaCaptcha();
+    } finally {
+      setSiaSyncing(false);
     }
   };
 
@@ -361,6 +433,140 @@ export default function AccountSettingsPage() {
                 </dd>
               </div>
             </dl>
+
+            {siaNotice && (
+              <p className="account-settings-success mt-4" role="status">
+                <CheckCircle2 size={16} aria-hidden="true" />
+                {siaNotice}
+              </p>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#d76b3e]/15 pt-4">
+              <p className="text-xs text-[#73675f] max-w-xl">
+                Data SKS, IPK, semester, KRS aktif, UKT, dan beasiswa dapat ditarik langsung secara real-time dari{" "}
+                <strong className="text-[#27211e]">akademik.uin-suka.ac.id</strong>.
+              </p>
+              {!siaOpen ? (
+                <button
+                  type="button"
+                  className="account-settings-primary-button"
+                  onClick={handleOpenSiaSync}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Sinkronkan Data SIA
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="account-settings-secondary-button"
+                  onClick={() => {
+                    setSiaOpen(false);
+                    setSiaPassword("");
+                    setSiaCaptchaInput("");
+                    setSiaError("");
+                  }}
+                >
+                  <X size={15} aria-hidden="true" />
+                  Tutup Form SIA
+                </button>
+              )}
+            </div>
+
+            {siaOpen && (
+              <form
+                className="mt-4 rounded-2xl border border-[#d76b3e]/25 bg-white/85 p-4 sm:p-5 space-y-4"
+                onSubmit={(event) => void handleSubmitSiaSync(event)}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-[#27211e]">
+                      Sinkronisasi Langsung SIA UIN Sunan Kalijaga
+                    </p>
+                    <p className="text-xs text-[#73675f] mt-0.5">
+                      NIM akun Anda: <strong className="text-[#27211e]">{user.profile.nim}</strong>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="account-settings-label-block">
+                    <span>Kata Sandi SIA (akademik.uin-suka.ac.id)</span>
+                    <input
+                      type="password"
+                      className="account-settings-input"
+                      value={siaPassword}
+                      onChange={(event) => setSiaPassword(event.target.value)}
+                      autoComplete="off"
+                      placeholder="Masukkan kata sandi SIA Anda"
+                      required
+                    />
+                  </label>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#27211e]">Kode CAPTCHA SIA</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadSiaCaptcha()}
+                        disabled={siaLoadingCaptcha || siaSyncing}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#d76b3e] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw size={12} className={siaLoadingCaptcha ? "animate-spin" : ""} />
+                        Muat ulang
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="h-11 min-w-[130px] rounded-xl border border-[#eadfd7] bg-[#fbf5f0] flex items-center justify-center overflow-hidden px-2">
+                        {siaLoadingCaptcha ? (
+                          <span className="text-[11px] text-[#73675f]">Memuat...</span>
+                        ) : siaCaptchaImg ? (
+                          <img
+                            src={siaCaptchaImg}
+                            alt="CAPTCHA SIA UIN Sunan Kalijaga"
+                            className="h-9 w-auto object-contain"
+                          />
+                        ) : (
+                          <span className="text-[11px] text-rose-600">Gagal muat</span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="account-settings-input flex-1"
+                        value={siaCaptchaInput}
+                        onChange={(event) => setSiaCaptchaInput(event.target.value)}
+                        autoComplete="off"
+                        placeholder="Ketik angka"
+                        maxLength={10}
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[#73675f] inline-flex items-start gap-1.5">
+                  <Lock size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Kata sandi SIA hanya digunakan sekali di memori untuk menarik KHS, KRS, UKT, dan status beasiswa, lalu sesi SIA langsung di-logout. Kata sandi tidak pernah disimpan.
+                  </span>
+                </p>
+
+                {siaError && (
+                  <p className="account-settings-error" role="alert">{siaError}</p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="account-settings-primary-button"
+                    disabled={siaSyncing || siaLoadingCaptcha || !siaSessionId || !siaPassword || !siaCaptchaInput.trim()}
+                  >
+                    <RefreshCw size={15} className={siaSyncing ? "animate-spin" : ""} aria-hidden="true" />
+                    {siaSyncing ? "Menarik data dari SIA..." : "Sinkronkan Sekarang"}
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         )}
 

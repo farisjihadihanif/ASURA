@@ -265,6 +265,21 @@ class AutoSuratSessionManager:
         if session_data.get("state") == "EXPIRED":
             return "Sesi Anda telah kedaluwarsa karena tidak ada aktivitas selama 30 menit. Silakan buat sesi/thread baru."
 
+        # 2b. Bersihkan paksa intent surat kampus yang sempat tersangkut pada akun non-kampus
+        try:
+            from accounts.student_status import can_access_campus_documents
+            existing_intent = str(session_data.get("intent") or "").strip().upper()
+            if (
+                existing_intent
+                and not existing_intent.startswith("CUSTOM")
+                and user_obj is not None
+                and not can_access_campus_documents(user_obj)
+            ):
+                cls.reset_active_session(thread_id)
+                session_data = cls.get_session(thread_id)
+        except Exception:
+            pass
+
         # 3. Log pesan masuk ke PostgreSQL (ChatMessage history)
         thread = ChatThread.objects.filter(id=thread_id, user=user_obj).first()
         if thread:

@@ -10,6 +10,8 @@ import {
   Loader2,
   FileCheck2,
   PanelLeftOpen,
+  ShieldAlert,
+  X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import suratService from "../services/suratService";
@@ -85,16 +87,39 @@ export const StudentChatPage: React.FC = () => {
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [persistentError, setPersistentError] = useState("");
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
+  const [campusPopupMessage, setCampusPopupMessage] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollInFlightRef = useRef(false);
+  const isCampusIntent = Boolean(
+    detectedIntent && !detectedIntent.toUpperCase().startsWith("CUSTOM"),
+  );
   const canSubmitNow = Boolean(
     isReadyToDraft &&
     detectedIntent &&
+    (canRequestCampusDocs || !isCampusIntent) &&
     (!latestRequest ||
       latestRequest.kode_surat !== detectedIntent ||
       ["FAILED", "REJECTED"].includes(latestRequest.status)),
   );
+
+  // Tampilkan pop-up otomatis sekali per sesi bagi akun email umum (non-kampus)
+  useEffect(() => {
+    if (!user || user.role !== "GENERAL" || canRequestCampusDocs) return;
+    try {
+      const key = `asura_general_campus_popup_${user.id || "guest"}`;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, "1");
+        setCampusPopupMessage(
+          "Akun dengan email umum tidak dapat menggunakan fitur surat resmi kampus. Fitur surat kampus hanya diperuntukkan bagi mahasiswa UIN Sunan Kalijaga Yogyakarta (@student.uin-suka.ac.id). Anda tetap dapat membuat Surat Umum (ASURA Created) langsung lewat chat tanpa katalog.",
+        );
+      }
+    } catch {
+      setCampusPopupMessage(
+        "Akun dengan email umum tidak dapat menggunakan fitur surat resmi kampus. Fitur surat kampus hanya diperuntukkan bagi mahasiswa UIN Sunan Kalijaga Yogyakarta (@student.uin-suka.ac.id).",
+      );
+    }
+  }, [user, canRequestCampusDocs]);
 
   // Drag-to-resize desktop sidebar (200px - 420px) + persistensi localStorage
   useEffect(() => {
@@ -301,15 +326,38 @@ export const StudentChatPage: React.FC = () => {
         textToSend,
         currentFiles,
       );
+      if (
+        chatRes?.campus_access_denied ||
+        chatRes?.status === "campus_access_denied"
+      ) {
+        setIsReadyToDraft(false);
+        setDetectedIntent(null);
+        setPersistentError("");
+        setCampusPopupMessage(
+          "Akun dengan email umum tidak dapat menggunakan fitur surat resmi kampus. Fitur surat kampus hanya diperuntukkan bagi mahasiswa UIN Sunan Kalijaga Yogyakarta (@student.uin-suka.ac.id). Silakan gunakan Surat Umum (ASURA Created) langsung lewat chat atau masuk dengan akun kampus Anda.",
+        );
+      }
       if (chatRes?.latest_surat_request) {
         setLatestRequest(chatRes.latest_surat_request);
         setIsReadyToDraft(false);
       }
       await Promise.all([loadThreadDetail(targetThreadId), loadThreadsOnly()]);
     } catch (err) {
-      setPersistentError(
-        extractErrorMessage(err, "Maaf, pesan gagal diproses oleh ASURA."),
+      const errMsg = extractErrorMessage(
+        err,
+        "Maaf, pesan gagal diproses oleh ASURA.",
       );
+      if (
+        errMsg.toLowerCase().includes("surat kampus") ||
+        errMsg.toLowerCase().includes("mahasiswa uin")
+      ) {
+        setPersistentError("");
+        setCampusPopupMessage(
+          "Akun dengan email umum tidak dapat menggunakan fitur surat resmi kampus. Fitur surat kampus hanya diperuntukkan bagi mahasiswa UIN Sunan Kalijaga Yogyakarta (@student.uin-suka.ac.id).",
+        );
+      } else {
+        setPersistentError(errMsg);
+      }
     } finally {
       setSending(false);
     }
@@ -329,7 +377,7 @@ export const StudentChatPage: React.FC = () => {
   };
   if (!user) return null;
   return (
-    <div className="h-screen flex bg-[#fffdfa] text-[#27211e] overflow-hidden">
+    <div className="h-[100dvh] flex bg-[#fffdfa] text-[#27211e] overflow-hidden">
       {sidebarOpen && (
         <div className="hidden lg:flex h-full shrink-0 relative">
           <StudentSidebar
@@ -416,7 +464,7 @@ export const StudentChatPage: React.FC = () => {
         </div>
       )}
       <div className="flex-1 flex flex-col min-w-0 h-full bg-[#fffdfa]">
-        <header className="h-16 px-4 sm:px-6 border-b border-[#eadfd7] flex items-center justify-between shrink-0 bg-[#fffdfa]">
+        <header className="min-h-14 sm:h-16 px-3 sm:px-6 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5 sm:py-0 border-b border-[#eadfd7] flex items-center justify-between gap-2 shrink-0 bg-[#fffdfa]">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -478,7 +526,7 @@ export const StudentChatPage: React.FC = () => {
                     ? [
                         "Saya ingin membuat Surat Keterangan Masih Kuliah (SK-MK).",
                         "Saya butuh Surat Permohonan Izin Magang (SI-MAG) ke PT Telkom Indonesia.",
-                        "Tolong buatkan Surat Rekomendasi Beasiswa Djarum.",
+                        "Saya ingin membuat Surat Keterangan Berkelakuan Baik (SK-BB).",
                       ]
                     : [
                         "Buatkan surat pribadi untuk mengajukan izin kepada dosen.",
@@ -572,7 +620,7 @@ export const StudentChatPage: React.FC = () => {
                     {String(detectedIntent || "")
                       .toUpperCase()
                       .startsWith("CUSTOM")
-                      ? "Buat Surat Custom"
+                      ? "Buat Surat Umum (ASURA)"
                       : "Buat & Terbitkan Surat"}
                   </span>
                 </button>
@@ -600,7 +648,7 @@ export const StudentChatPage: React.FC = () => {
             <div ref={bottomRef} />
           </div>
         </div>
-        <div className="px-4 sm:px-8 pt-2 pb-4 bg-[#fffdfa] shrink-0">
+        <div className="px-3 sm:px-8 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))] bg-[#fffdfa] shrink-0">
           <div className="max-w-3xl mx-auto">
             {persistentError && (
               <div
@@ -687,7 +735,7 @@ export const StudentChatPage: React.FC = () => {
                     ? "Ceritakan surat resmi atau surat pribadi yang ingin Anda buat..."
                     : "Ceritakan surat yang ingin kamu buat..."
                 }
-                className="flex-1 bg-transparent resize-none border-0 text-xs sm:text-sm text-[#27211e] placeholder:text-[#857870] focus:outline-none py-1 max-h-36"
+                className="flex-1 bg-transparent resize-none border-0 text-sm text-[#27211e] placeholder:text-[#857870] focus:outline-none py-1 max-h-36"
               />
               <button
                 type="submit"
@@ -707,6 +755,69 @@ export const StudentChatPage: React.FC = () => {
           </div>
         </div>
       </div>
+      {campusPopupMessage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="campus-restriction-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#27211e]/50 px-4 py-6 backdrop-blur-[2px]"
+          onClick={() => setCampusPopupMessage(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#eadfd7] bg-[#fffdfa] p-5 sm:p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-[#d76b3e] flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#d76b3e]">
+                    Akses Akun Umum
+                  </p>
+                  <h3
+                    id="campus-restriction-title"
+                    className="text-sm sm:text-base font-bold text-[#27211e]"
+                  >
+                    Fitur Surat Kampus Khusus Mahasiswa UIN Sunan Kalijaga
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCampusPopupMessage(null)}
+                className="p-1.5 rounded-lg text-[#857870] hover:bg-[#fbf5f0] hover:text-[#27211e] transition cursor-pointer"
+                aria-label="Tutup pemberitahuan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs sm:text-sm leading-relaxed text-[#574c46]">
+              {campusPopupMessage}
+            </p>
+            <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCampusPopupMessage(null);
+                  void logout().finally(() => navigate("/login"));
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#eadfd7] bg-white hover:bg-[#fbf5f0] text-xs font-semibold text-[#27211e] transition cursor-pointer"
+              >
+                Masuk dengan Akun Kampus
+              </button>
+              <button
+                type="button"
+                onClick={() => setCampusPopupMessage(null)}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer"
+              >
+                Mengerti, Lanjut Surat Umum
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <PdfPreviewModal
         requestId={previewPdfId}
         onClose={() => setPreviewPdfId(null)}

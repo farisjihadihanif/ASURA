@@ -293,6 +293,7 @@ class SuratExecutionTools:
             "program_studi": getattr(prodi_obj, "nama_prodi", ""),
             "prodi": getattr(prodi_obj, "nama_prodi", ""),
             "fakultas": getattr(fakultas_obj, "nama_fakultas", ""),
+            "fakultas_id": getattr(fakultas_obj, "id", ""),
             "nama_fakultas": getattr(fakultas_obj, "nama_fakultas", ""),
             "semester_aktif": getattr(student, "semester_aktif", ""),
             "tahun_akademik": getattr(student, "tahun_akademik", ""),

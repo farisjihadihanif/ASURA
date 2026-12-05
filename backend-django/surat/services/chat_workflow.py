@@ -305,7 +305,7 @@ def handle_incoming_chat_with_redis(
         router_result = route_intent_with_ai(cleaned_msg, attachments=attachments)
 
         if router_result.category == IntentCategoryEnum.OFFICIAL_LETTER and router_result.kode_surat:
-            final_kode = router_result.kode_surat.value
+            final_kode = getattr(router_result.kode_surat, "value", router_result.kode_surat)
             try:
                 surat_obj = SuratType.objects.get(kode_surat=final_kode)
                 nama_surat = surat_obj.nama_surat
@@ -326,7 +326,7 @@ def handle_incoming_chat_with_redis(
             return process_slot_filling_redis(cleaned_msg, session_data, is_initial_turn=True, attachments=attachments)
 
         elif router_result.category == IntentCategoryEnum.AMBIGUOUS:
-            cand_kodes = [k.value for k in router_result.candidate_kodes]
+            cand_kodes = [getattr(k, "value", k) for k in (router_result.candidate_kodes or []) if k]
             if not cand_kodes:
                 # Tanpa kandidat, jangan kunci sesi: tanya balik saja agar user bisa menjawab bebas.
                 return (
@@ -382,7 +382,19 @@ def handle_incoming_chat_with_redis(
                         'prodi': getattr(getattr(_lecturer, 'prodi', None), 'nama_prodi', '-'),
                         'semester': ', '.join(getattr(_lecturer, 'jabatan_struktural', None) or []) or 'Dosen',
                     }
-                _smart = generate_conversational_reply(user_message=cleaned_msg, history_messages=_hist, student_info=_stu)
+                _can_campus = True
+                if _u is not None:
+                    try:
+                        from accounts.student_status import can_access_campus_documents
+                        _can_campus = bool(can_access_campus_documents(_u))
+                    except Exception:
+                        _can_campus = getattr(_u, 'role', '') != 'GENERAL'
+                _smart = generate_conversational_reply(
+                    user_message=cleaned_msg,
+                    history_messages=_hist,
+                    student_info=_stu,
+                    can_access_campus=_can_campus,
+                )
                 if _smart:
                     return _smart
             except Exception:

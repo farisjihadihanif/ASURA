@@ -46,7 +46,7 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
       style={width ? { width: `${width}px` } : undefined}
       className={`${width ? "" : "w-[270px]"} h-full bg-[#fbf5f0] text-[#27211e] flex flex-col border-r border-[#eadfd7] select-none`}
     >
-      <div className="px-4 pt-4 pb-3 flex items-center justify-between">
+      <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#d76b3e]" />
           <span className="font-bold text-sm tracking-wide text-[#27211e]">ASURA</span>
@@ -82,28 +82,47 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
           <span>Chat baru</span>
         </button>
       </div>
-      {/* JENIS SURAT KAMPUS */}
-      <div className="px-3 pt-1 pb-2">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-[#857870] mb-1.5 px-1.5">
-          {suratTypes.some((item) => !item.kode_surat.toUpperCase().startsWith('CUSTOM'))
-            ? 'Jenis Surat Kampus'
-            : 'Surat Non-Kampus'}
-        </div>
-        <div className="max-h-56 overflow-y-auto space-y-0.5 pr-1">
-          {suratTypes.map((item) => (
-            <button
-              key={item.kode_surat}
-              type="button"
-              onClick={() => onPickSuratPrompt(item)}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-xs text-[#27211e] hover:bg-white transition cursor-pointer"
-              title={item.nama_surat}
-            >
-              <FileText className="w-3.5 h-3.5 text-[#857870] shrink-0" />
-              <span className="truncate">{item.nama_surat}</span>
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* JENIS SURAT KAMPUS (13 surat resmi autosurat.uin-suka.ac.id) atau info Surat Umum (ASURA Created) */}
+      {(() => {
+        const campusSuratTypes = suratTypes.filter(
+          (item) => !item.kode_surat.toUpperCase().startsWith('CUSTOM'),
+        );
+        const hasCampusCatalog = campusSuratTypes.length > 0;
+        return (
+          <div className="px-3 pt-1 pb-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#857870] mb-1.5 px-1.5">
+              {hasCampusCatalog
+                ? 'Jenis Surat Kampus (UIN)'
+                : 'Surat Umum (ASURA Created)'}
+            </div>
+            {hasCampusCatalog ? (
+              <>
+                <div className="max-h-56 overflow-y-auto space-y-0.5 pr-1">
+                  {campusSuratTypes.map((item) => (
+                    <button
+                      key={item.kode_surat}
+                      type="button"
+                      onClick={() => onPickSuratPrompt(item)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-xs text-[#27211e] hover:bg-white transition cursor-pointer"
+                      title={item.nama_surat}
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#857870] shrink-0" />
+                      <span className="truncate">{item.nama_surat}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 px-1.5 text-[10px] leading-snug text-[#857870]">
+                  Surat di luar katalog ini (Surat Umum / ASURA Created) bisa langsung diminta lewat chat.
+                </p>
+              </>
+            ) : (
+              <div className="rounded-xl border border-[#eadfd7] bg-white/80 px-2.5 py-2 text-[11px] leading-relaxed text-[#6b5e57]">
+                Tidak ada katalog tetap untuk surat umum. Ketik langsung jenis surat pribadi atau umum apa pun di kolom chat.
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {/* RIWAYAT CHAT + TOMBOL HAPUS */}
       <div className="flex-1 min-h-0 flex flex-col px-3 pt-3 pb-2">
         <div className="text-[10px] font-bold uppercase tracking-wider text-[#857870] mb-1.5 px-1.5">
@@ -149,7 +168,7 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
           )}
         </div>
       </div>
-      <div className="p-4 border-t border-[#eadfd7] space-y-2.5">
+      <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[#eadfd7] space-y-2.5">
         <div className="flex items-center gap-2.5">
           {user.avatar_url ? (
             <img

@@ -59,9 +59,41 @@ class LocalNumberingProvider:
             counter.save(update_fields=["last_number"])
 
             seq_str = str(counter.last_number).zfill(3)
-            kode_str = getattr(kode_surat, "kode_surat", None) or str(kode_surat)
-            fakultas_code = getattr(fakultas, "id", None) or "UNIV"
-            nomor_resmi = f"{seq_str}/{kode_str}/{fakultas_code}/{month}/{year}"
+            kode_str = str(getattr(kode_surat, "kode_surat", None) or kode_surat or "").strip().upper()
+            fakultas_id = str(getattr(fakultas, "id", None) or "")
+            fakultas_nama = str(getattr(fakultas, "nama_fakultas", None) or "")
+            month_str = f"{month:02d}"
+
+            try:
+                from accounts.campus_master import get_faculty_meta
+                meta = get_faculty_meta(fakultas_id or fakultas_nama)
+            except Exception:
+                meta = {"dekan_code": "DST", "tu_code": "TST"}
+
+            tu_code = meta.get("tu_code", "TST")
+            dekan_code = meta.get("dekan_code", "DST")
+
+            uin_rules = {
+                "SK-MK":  ("",   tu_code,    "KM.00.4"),
+                "SK-BB":  ("",   tu_code,    "KM.02.2"),
+                "SK-TB":  ("",   tu_code,    "KM.02.1"),
+                "SK-PS":  ("",   tu_code,    "PP.04.1"),
+                "SK-HT":  ("",   tu_code,    "PP.00.9"),
+                "SK-LL":  ("",   tu_code,    "PP.01.1"),
+                "SI-MAG": ("",   dekan_code, "PK.01.06"),
+                "SI-PKL": ("",   dekan_code, "PK.01.06"),
+                "SI-TL":  ("B-", tu_code,    "PN.01"),
+                "SI-PMK": ("B-", tu_code,    "PN.01"),
+                "SI-SP":  ("B-", tu_code,    "PN.01"),
+                "SI-PTA": ("B-", tu_code,    "PP.05.3"),
+                "SR-PNL": ("B-", tu_code,    "PP.05.3"),
+            }
+            if kode_str in uin_rules:
+                prefix, unit_code, klasifikasi = uin_rules[kode_str]
+                nomor_resmi = f"{prefix}{seq_str}/Un.02/{unit_code}/{klasifikasi}/{month_str}/{year}"
+            else:
+                fakultas_code = fakultas_id or "UNIV"
+                nomor_resmi = f"{seq_str}/{kode_str}/{fakultas_code}/{month_str}/{year}"
             return NumberingResult(nomor_surat_resmi=nomor_resmi, source="ASURA_LOCAL")
 
 

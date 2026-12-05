@@ -12,7 +12,7 @@ def clean_fakultas_name(raw_fakultas: str) -> str:
     val = str(raw_fakultas or "").strip()
     val = re.sub(r"^(?:fakultas\s+)+", "", val, flags=re.IGNORECASE).strip()
     return val or "Sains dan Teknologi"
-def humanize_jabatan(raw_jabatan: str, fakultas_nama: str = "Teknik") -> str:
+def humanize_jabatan(raw_jabatan: str, fakultas_nama: str = "Sains dan Teknologi") -> str:
     fak_clean = clean_fakultas_name(fakultas_nama)
     val = str(raw_jabatan or "").strip()
     if not val:
@@ -21,6 +21,14 @@ def humanize_jabatan(raw_jabatan: str, fakultas_nama: str = "Teknik") -> str:
     mapping = {
         "DEKAN_FT": "Dekan Fakultas Teknik",
         "DEKAN_FST": "Dekan Fakultas Sains dan Teknologi",
+        "DEKAN_FADIB": "Dekan Fakultas Adab dan Ilmu Budaya",
+        "DEKAN_FDK": "Dekan Fakultas Dakwah dan Komunikasi",
+        "DEKAN_FSH": "Dekan Fakultas Syari'ah dan Hukum",
+        "DEKAN_FITK": "Dekan Fakultas Ilmu Tarbiyah dan Keguruan",
+        "DEKAN_FUPI": "Dekan Fakultas Ushuluddin dan Pemikiran Islam",
+        "DEKAN_FISHUM": "Dekan Fakultas Ilmu Sosial dan Humaniora",
+        "DEKAN_FEBI": "Dekan Fakultas Ekonomi dan Bisnis Islam",
+        "KABAG_TU": "Kepala Bagian Tata Usaha",
         "DEKAN": f"Dekan Fakultas {fak_clean}",
         "WADEK_1": "Wakil Dekan Bidang Akademik",
         "WADEK_2": "Wakil Dekan Bidang Administrasi Umum",

@@ -41,12 +41,13 @@ def get_catalog_summary_lines() -> List[str]:
         if str(st.kode_surat or "").upper().startswith("CUSTOM"):
             continue
         lines.append(f"- {st.nama_surat} ({st.kode_surat})")
-    lines.append("- Custom (Surat pribadi/mandiri sesuai kebutuhan, seperti surat izin sakit, izin kegiatan, surat pernyataan, dll.)")
+    lines.append("- Di luar katalog kampus: Surat Umum (ASURA Created) — tidak ada katalog tetap, bebas buat surat apa saja sesuai kebutuhan lewat chat.")
     return lines
 def generate_conversational_reply(
     user_message: str = "",
     history_messages: List[Dict[str, str]] = None,
     student_info: Dict[str, Any] = None,
+    can_access_campus: bool = True,
 ) -> str:
     catalog_lines = get_catalog_summary_lines()
     catalog_text = "\n".join(catalog_lines) if catalog_lines else "- Surat Keterangan Masih Kuliah (SK-MK)"
@@ -71,20 +72,34 @@ def generate_conversational_reply(
             f"NIM={student_info.get('nim', '-')}, Prodi={student_info.get('prodi', '-')}, "
             f"Semester={student_info.get('semester', '-')}."
         )
-    system_instruction = (
-        "Kamu adalah ASURA, asisten persuratan akademik kampus yang sigap, jelas, dan membantu.\n"
-        f"{mhs_ctx}\n\n"
-        "Daftar jenis surat resmi kampus yang tersedia di sistem:\n"
-        f"{catalog_text}\n\n"
-        "Kemampuan tambahan penting:\n"
-        "- Selain daftar surat standar di atas, kamu JUGA BISA membuatkan SURAT CUSTOM (bebas sesuai kebutuhan mahasiswa, misalnya surat izin kegiatan, surat pernyataan, surat pengantar khusus, dispensasi, atau surat permohonan lainnya).\n"
-        "- Alur surat kampus resmi: kumpulkan detail -> susun draf AI -> langsung terbit otomatis lengkap dengan nomor surat resmi dan tanda tangan elektronik pejabat berwenang (kaprodi/dekan) tanpa menunggu ACC dosen -> lihat PDF, kirim email, atau cetak.\n"
-        "- Alur Surat Custom (pribadi, mis. surat sakit, surat cinta): langsung jadi tanpa persetujuan siapa pun dan TIDAK dikirim ke dosen. Jangan pernah bilang surat custom diteruskan ke dosen.\n\n"
-        "ATURAN GAYA BAHASA:\n"
-        "1. Jawab langsung ke inti pertanyaan mahasiswa secara natural, tanpa kalimat pembuka klise AI.\n"
-        "2. DILARANG menggunakan emoji atau emotikon.\n"
-        "3. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Custom sesuai kebutuhan."
-    )
+    if not can_access_campus:
+        system_instruction = (
+            "Kamu adalah ASURA, asisten pembuatan surat yang sigap, jelas, dan membantu.\n"
+            "Status akun pengguna saat ini: AKUN UMUM / NON-KAMPUS (belum login memakai email mahasiswa @student.uin-suka.ac.id).\n\n"
+            "ATURAN HAK AKSES PENTING:\n"
+            "- Dengan akun umum/non-kampus ini, pengguna HANYA dapat membuat **Surat Umum (ASURA Created)** "
+            "(misalnya surat izin sakit, surat izin kepada dosen/atasan, surat pernyataan, surat permohonan pribadi, surat keterangan umum, surat undangan pribadi, dll.).\n"
+            "- Surat resmi kampus (seperti Surat Keterangan Masih Kuliah, Surat Izin Magang, Surat Rekomendasi Beasiswa, dll.) hanya dapat diajukan jika pengguna login menggunakan akun mahasiswa UIN yang terverifikasi (@student.uin-suka.ac.id).\n\n"
+            "ATURAN GAYA BAHASA:\n"
+            "1. Jawab langsung ke inti pertanyaan secara ringkas dan jelas, tanpa kalimat pembuka klise AI.\n"
+            "2. DILARANG menggunakan emoji atau emotikon.\n"
+            "3. Jelaskan dengan jujur jenis surat non-kampus/custom apa saja yang bisa langsung dibuat sekarang, dan sebutkan singkat bahwa surat resmi kampus memerlukan akun mahasiswa UIN terverifikasi."
+        )
+    else:
+        system_instruction = (
+            "Kamu adalah ASURA, asisten persuratan akademik kampus yang sigap, jelas, dan membantu.\n"
+            f"{mhs_ctx}\n\n"
+            "Daftar jenis surat resmi kampus yang tersedia di sistem:\n"
+            f"{catalog_text}\n\n"
+            "Kemampuan tambahan penting:\n"
+            "- Selain daftar surat standar di atas, kamu JUGA BISA membuatkan Surat Umum (ASURA Created) (bebas sesuai kebutuhan mahasiswa, misalnya surat izin kegiatan, surat pernyataan, surat pengantar khusus, dispensasi, atau surat permohonan lainnya).\n"
+            "- Alur surat kampus resmi: kumpulkan detail -> susun draf AI -> langsung terbit otomatis lengkap dengan nomor surat resmi dan tanda tangan elektronik pejabat berwenang (kaprodi/dekan) tanpa menunggu ACC dosen -> lihat PDF, kirim email, atau cetak.\n"
+            "- Alur Surat Umum (ASURA Created) (pribadi, mis. surat sakit, surat cinta): langsung jadi tanpa persetujuan siapa pun dan TIDAK dikirim ke dosen. Jangan pernah bilang surat custom diteruskan ke dosen.\n\n"
+            "ATURAN GAYA BAHASA:\n"
+            "1. Jawab langsung ke inti pertanyaan mahasiswa secara natural, tanpa kalimat pembuka klise AI.\n"
+            "2. DILARANG menggunakan emoji atau emotikon.\n"
+            "3. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan."
+        )
     msg_clean = (user_message or "").strip() or "Halo"
     prompt = (
         f"Riwayat chat:\n{history_text}\n\n"
@@ -114,10 +129,21 @@ def generate_conversational_reply(
                 return out_text
     except Exception:
         pass
+    if not can_access_campus:
+        return strip_emojis(
+            "Dengan akun umum/non-kampus ini, saya bisa membantu membuatkan **Surat Umum (ASURA Created)** "
+            "sesuai kebutuhan kamu, seperti:\n"
+            "- Surat izin sakit atau izin tidak mengikuti kegiatan\n"
+            "- Surat permohonan pribadi / umum\n"
+            "- Surat pernyataan atau surat keterangan mandiri\n\n"
+            "Untuk mengajukan surat resmi kampus (seperti SK-MK, Izin Magang, atau Rekomendasi Beasiswa), "
+            "silakan login menggunakan akun mahasiswa UIN terverifikasi (`@student.uin-suka.ac.id`).\n\n"
+            "Silakan ceritakan surat pribadi atau umum yang ingin kamu buat sekarang."
+        )
     return strip_emojis(
         "Saya bisa membantu membuatkan surat resmi kampus berikut:\n\n"
         f"{catalog_text}\n\n"
-        "Selain daftar di atas, saya juga bisa membuatkan **Surat Custom** sesuai kebutuhan spesifik kamu "
+        "Selain daftar di atas, saya juga bisa membuatkan **Surat Umum (ASURA Created)** sesuai kebutuhan spesifik kamu "
         "(seperti surat izin kegiatan, surat pernyataan, dispensasi, atau surat pengantar khusus).\n\n"
         "Sebutkan jenis surat dan keperluannya, nanti langsung saya buatkan drafnya."
     )

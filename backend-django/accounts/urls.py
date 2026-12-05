@@ -16,6 +16,7 @@ from .admin_views import (
     AdminUserDetailAPIView,
 )
 from .student_link import GoogleStudentLinkAPIView
+from .sia_sync import SiaCaptchaStartAPIView, SiaSyncExecuteAPIView
 from .google_auth import (
     GoogleCallbackAPIView,
     GoogleDesktopCallbackAPIView,
@@ -52,6 +53,8 @@ urlpatterns = [
     path('admin/eligibility-denials/', AdminEligibilityAttemptListAPIView.as_view(), name='api-admin-eligibility-denials'),
     path('admin/audit-events/', AdminAuditEventListAPIView.as_view(), name='api-admin-audit-events'),
     path('me/', GetMeAPIView.as_view(), name='api-get-me'),
+    path('me/sia/captcha/', SiaCaptchaStartAPIView.as_view(), name='api-sia-captcha'),
+    path('me/sia/sync/', SiaSyncExecuteAPIView.as_view(), name='api-sia-sync'),
     path('me/password/', ChangeOwnPasswordAPIView.as_view(), name='api-change-own-password'),
     path('me/delete/', SelfDeleteAccountAPIView.as_view(), name='api-delete-own-account'),
 ]

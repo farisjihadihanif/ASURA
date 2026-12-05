@@ -4,7 +4,7 @@ from enum import Enum
 from typing import List, Optional, Dict, Any
 from django.conf import settings
 from pydantic import BaseModel, Field
-from .campus_catalog import ensure_campus_surat_types
+from .campus_catalog import CATALOG_CODES, ensure_campus_surat_types
 from .detect_intent import detect_intent_dynamically
 logger = logging.getLogger(__name__)
 class IntentCategoryEnum(str, Enum):
@@ -29,7 +29,7 @@ def _fallback_local_route(cleaned_msg: str) -> IntentRouterOutput:
     lower = cleaned_msg.lower()
     if any(q in lower for q in ("apa aja", "apa saja", "jenis surat", "daftar surat", "bisa buat surat apa", "surat apa")):
         from surat.models import SuratType
-        daftar = "\n".join(f"- **{s.nama_surat}** (`{s.kode_surat}`)" for s in SuratType.objects.all().order_by("kategori", "nama_surat"))
+        daftar = "\n".join(f"- **{s.nama_surat}** (`{s.kode_surat}`)" for s in SuratType.objects.filter(kode_surat__in=CATALOG_CODES).order_by("kategori", "nama_surat"))
         return IntentRouterOutput(
             category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
             explanation_or_response=(
@@ -53,6 +53,32 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
     ensure_campus_surat_types()
     cleaned_msg = (user_message or "").strip()
     if cleaned_msg and not attachments:
+        low_msg = cleaned_msg.lower()
+        if any(
+            q in low_msg
+            for q in (
+                "apa aja",
+                "apa saja",
+                "surat apa",
+                "jenis surat",
+                "daftar surat",
+                "bisa buat surat",
+                "bisa bikin surat",
+                "layanan surat",
+            )
+        ):
+            return IntentRouterOutput(
+                category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
+                kode_surat=None,
+            )
+        if any(
+            g in low_msg
+            for g in ("halo", "hai", "hello", "selamat pagi", "selamat siang", "selamat sore", "selamat malam", "assalamualaikum")
+        ) and len(low_msg.split()) <= 4:
+            return IntentRouterOutput(
+                category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
+                kode_surat=None,
+            )
         fast_kode = detect_intent_dynamically(cleaned_msg)
         if fast_kode and not str(fast_kode).upper().startswith("CUSTOM"):
             return IntentRouterOutput(
@@ -65,15 +91,19 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
     if not has_any_llm_api_key(gemini_api_key_override=str(api_key).strip() or None):
         return _fallback_local_route(cleaned_msg)
     from surat.models import SuratType
-    surat_types = list(SuratType.objects.all())
+    surat_types = list(SuratType.objects.filter(kode_surat__in=CATALOG_CODES))
     catalog_text = "\n".join(f"- {s.kode_surat}: {s.nama_surat}" for s in surat_types)
     try:
         model_name = getattr(settings, "GEMINI_MODEL_NAME", "gemini-2.5-flash")
-        prompt = f"""Klasifikasikan permintaan surat mahasiswa berikut ke salah satu kode katalog yang tersedia.
-Jika mahasiswa meminta jenis surat di luar daftar spesifik, gunakan kode "CUSTOM-UMUM" dan isi key "judul_surat" dengan nama surat yang diminta.
+        prompt = f"""Klasifikasikan pesan pengguna berikut ke salah satu kategori `category`:
+- "GREETING_OR_CHITCHAT": jika pengguna menyapa atau bertanya hal umum (mis. menanyakan daftar surat apa saja yang bisa dibuat, cara pakai ASURA, dll.) — set `kode_surat` menjadi null.
+- "OFFICIAL_LETTER": jika pengguna benar-benar meminta dibuatkan surat tertentu. Pilih kode dari Katalog Surat, atau gunakan "CUSTOM-UMUM" (dan isi key "judul_surat") jika suratnya di luar daftar spesifik.
+- "AMBIGUOUS": jika permintaan surat masih samar dan ada beberapa kemungkinan kode.
+- "OUT_OF_CONTEXT": jika sama sekali tidak berkaitan dengan persuratan.
+
 Katalog Surat:
 {catalog_text}
-Pesan Mahasiswa:
+Pesan Pengguna:
 "{cleaned_msg}"
 """
         resp = generate_llm_response(

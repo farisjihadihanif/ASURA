@@ -271,7 +271,7 @@ export function AccountEditModal({
                 <div className="grid gap-2 pt-1 sm:grid-cols-2">
                   <label className="flex items-center gap-2 text-xs font-semibold">
                     <input type="checkbox" checked={academic.status_beasiswa_aktif} onChange={(e) => setAcademic({ ...academic, status_beasiswa_aktif: e.target.checked })} className="h-4 w-4 accent-[#d76b3e]" />
-                    <span>Penerima beasiswa aktif (blokir SK-TB &amp; SR-BEA)</span>
+                    <span>Penerima beasiswa aktif (blokir SK-TB)</span>
                   </label>
                   <label className="flex items-center gap-2 text-xs font-semibold">
                     <input type="checkbox" checked={academic.status_krs_skripsi} onChange={(e) => setAcademic({ ...academic, status_krs_skripsi: e.target.checked })} className="h-4 w-4 accent-[#d76b3e]" />

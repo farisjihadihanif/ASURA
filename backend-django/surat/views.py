@@ -635,12 +635,53 @@ class ChatSessionMessageAPIView(APIView):
             and not str(intent).upper().startswith("CUSTOM")
             and not can_access_campus_documents(request.user)
         ):
+            surat_label = intent
+            try:
+                surat_label = SuratType.objects.get(kode_surat=intent).nama_surat
+            except SuratType.DoesNotExist:
+                pass
+            campus_denial_reply = (
+                f"Permohonan **{surat_label} ({intent})** hanya dapat diajukan melalui akun mahasiswa UIN "
+                f"yang telah terverifikasi (`@student.uin-suka.ac.id`).\n\n"
+                f"Dengan akun saat ini, kamu tetap dapat membuat **Surat Umum (ASURA Created)** "
+                f"(seperti surat izin pribadi, surat pernyataan, atau surat permohonan umum). "
+                f"Silakan jelaskan surat pribadi/umum yang ingin kamu buat."
+            )
+            last_ai_msg = thread.messages.filter(sender="assistant").order_by("-created_at").first()
+            if last_ai_msg is not None:
+                last_ai_msg.message = campus_denial_reply
+                last_ai_msg.slots_snapshot = {"event": "CAMPUS_ACCESS_DENIED", "kode_surat": intent}
+                last_ai_msg.save(update_fields=["message", "slots_snapshot"])
+            else:
+                ChatMessage.objects.create(
+                    thread=thread,
+                    sender="assistant",
+                    message=campus_denial_reply,
+                    slots_snapshot={"event": "CAMPUS_ACCESS_DENIED", "kode_surat": intent},
+                )
+            AutoSuratSessionManager.reset_active_session(str(thread.id))
+            thread.document_type = None
+            if (thread.title or "").startswith("Permohonan "):
+                thread.title = "Permohonan Surat Baru"
+            thread.save(update_fields=["document_type", "title", "updated_at"])
             return Response(
                 {
-                    "status": "error",
+                    "status": "campus_access_denied",
+                    "campus_access_denied": True,
+                    "state": "ACTIVE",
+                    "is_ready_to_draft": False,
+                    "action_required": None,
+                    "action_options": [],
+                    "intent": None,
+                    "detected_intent": intent,
+                    "kode_surat": None,
+                    "collected_slots": {},
+                    "missing_fields": [],
+                    "required_fields": [],
+                    "reply": campus_denial_reply,
                     "message": "Surat kampus hanya dapat diajukan melalui akun mahasiswa UIN yang telah terverifikasi.",
                 },
-                status=status.HTTP_403_FORBIDDEN,
+                status=status.HTTP_200_OK,
             )
         if (
             intent
@@ -826,6 +867,17 @@ class ChatSessionMessageAPIView(APIView):
         intent = session_data.get("intent") or thread.document_type
         slots = session_data.get("slots", {})
         waiting_confirmation = session_data.get("is_waiting_for_switch_confirmation", False)
+
+        if (
+            intent
+            and not str(intent).upper().startswith("CUSTOM")
+            and not can_access_campus_documents(request.user)
+        ):
+            AutoSuratSessionManager.reset_active_session(str(thread.id))
+            intent = None
+            slots = {}
+            waiting_confirmation = False
+            session_data = AutoSuratSessionManager.get_session(str(thread.id))
 
         from .services.chat_workflow import get_effective_required_fields
 
@@ -1227,14 +1279,18 @@ class SuratTypeListAPIView(ListAPIView):
         ensure_campus_surat_types()
         from django.db.models import Q
         from .services.campus_catalog import CATALOG_CODES
-        # Hanya katalog kampus aktif + surat custom.
-        queryset = SuratType.objects.filter(
-            Q(kode_surat__in=CATALOG_CODES) | Q(kode_surat__startswith='CUSTOM')
-        )
         user = self.request.user
         if not can_access_campus_documents(user):
-            queryset = queryset.filter(kode_surat__startswith="CUSTOM")
-        return queryset.order_by('kategori', 'nama_surat')
+            return SuratType.objects.filter(kode_surat="CUSTOM-UMUM")
+        # Tepat 13 jenis surat kampus resmi sesuai urutan menu autosurat.uin-suka.ac.id
+        # (Kategori lain masuk "Surat Umum (ASURA Created)" tanpa katalog tetap)
+        from django.db.models import Case, IntegerField, When
+        order_expr = Case(
+            *[When(kode_surat=code, then=idx) for idx, code in enumerate(CATALOG_CODES)],
+            default=999,
+            output_field=IntegerField(),
+        )
+        return SuratType.objects.filter(kode_surat__in=CATALOG_CODES).order_by(order_expr)
 
 
 class SuratRequestCreateAPIView(APIView):

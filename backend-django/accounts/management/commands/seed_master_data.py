@@ -1,132 +1,202 @@
 import random
 from decimal import Decimal
-
-from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand
+from django.contrib.auth.hashers import make_password
 from django.db import transaction
 
+from accounts.models import Course, Department, Faculty, Lecturer, Student, StudentCourse, User
 from accounts.campus_master import (
-    ANGKATAN_LIST, CORE_COURSES, FACULTIES, FARIS_NIM, JOEL_NIP, LECTURERS_PER_PRODI,
-    SHARED_COURSES, academic_year_and_semester, build_nim, lecturer_nip, person_name,
-    TITLES, DEGREES,
-)
-from accounts.models import (
-    Course, Department, Faculty, Lecturer, Student, StudentCourse, User,
+    ANGKATAN_LIST,
+    CORE_COURSES,
+    DEGREES,
+    DEKAN_FST_NAME,
+    DEKAN_FST_NIP,
+    FACULTIES,
+    FARIS_NIM,
+    KABAG_TU_FST_NAME,
+    KABAG_TU_FST_NIP,
+    LECTURERS_PER_PRODI,
+    SHARED_COURSES,
+    TITLES,
+    academic_year_and_semester,
+    build_nim,
+    lecturer_nip,
+    parse_nim,
+    person_name,
 )
 from accounts.provenance import has_deterministic_seed_signature
+from surat.services.campus_catalog import ensure_campus_surat_types
+
+DEFAULT_PW_HASH = make_password("asura123")
 
 
-def _upsert_user(nip: str, nama: str, role: str) -> User:
-    """Buat user bila belum ada; bila sudah ada (data lama) pertahankan id/password, hanya samakan nama & peran."""
-    user = User.objects.filter(nip_nim=nip).first()
+def _upsert_user(nip_nim: str, nama: str, role: str) -> User:
+    user = User.objects.filter(nip_nim=nip_nim).first()
     if user is None:
-        return User.objects.create(
-            id=f"U-{nip}",
-            nip_nim=nip,
+        user = User.objects.create(
+            id=nip_nim,
+            nip_nim=nip_nim,
             nama=nama,
             role=role,
-            password=_unclaimed_password(),
+            password=DEFAULT_PW_HASH,
             account_origin=User.AccountOrigin.SEED_IMPORT,
         )
-    if (
+    elif (
         user.account_origin == User.AccountOrigin.UNKNOWN
         and has_deterministic_seed_signature(user)
     ):
         user.account_origin = User.AccountOrigin.SEED_IMPORT
-    user.nama = nama
-    user.role = role
-    user.save(update_fields=["nama", "role", "account_origin"])
+        user.save(update_fields=["account_origin"])
     return user
 
 
-def _unclaimed_password() -> str:
-    """Password tidak dapat dipakai login sampai pemilik NIM/NIP mendaftar (klaim akun)."""
-    return make_password(None)
+def _migrate_legacy_fake_faculties():
+    """Pindahkan data yang masih menempel di fakultas dummy lama (FT/FK) ke fakultas resmi UIN."""
+    fst = Faculty.objects.filter(id="FST").first()
+    fst_if = Department.objects.filter(id="FST-IF").first()
+    if not fst or not fst_if:
+        return
+
+    legacy_fac_ids = ("FT", "FK")
+    for stu in Student.objects.filter(fakultas_id__in=legacy_fac_ids).select_related("user"):
+        target_fac, target_dept = fst, fst_if
+        parsed = parse_nim(stu.nim)
+        if parsed:
+            for kode_fak, fak_id, _fn, prodis in FACULTIES:
+                if kode_fak == parsed["kode_fakultas"]:
+                    fac_obj = Faculty.objects.filter(id=fak_id).first()
+                    if fac_obj:
+                        target_fac = fac_obj
+                        for kp, pid, _pn, _ab in prodis:
+                            if kp == parsed["kode_prodi"]:
+                                dept_obj = Department.objects.filter(id=pid).first()
+                                if dept_obj:
+                                    target_dept = dept_obj
+                                    break
+                        else:
+                            first_d = Department.objects.filter(fakultas=fac_obj).first()
+                            if first_d:
+                                target_dept = first_d
+                    break
+        stu.fakultas = target_fac
+        stu.prodi = target_dept
+        if stu.nim == FARIS_NIM and stu.status_beasiswa_aktif:
+            stu.status_beasiswa_aktif = False
+            stu.nama_beasiswa_aktif = None
+            stu.save(update_fields=["fakultas", "prodi", "status_beasiswa_aktif", "nama_beasiswa_aktif"])
+        else:
+            stu.save(update_fields=["fakultas", "prodi"])
+
+    Lecturer.objects.filter(fakultas_id__in=legacy_fac_ids).update(fakultas=fst, prodi=fst_if)
+    try:
+        from surat.models import SuratNumberCounter
+        SuratNumberCounter.objects.filter(fakultas_id__in=legacy_fac_ids).update(fakultas=None, prodi=None)
+    except Exception:
+        pass
+
+    Department.objects.filter(fakultas_id__in=legacy_fac_ids).delete()
+    Faculty.objects.filter(id__in=legacy_fac_ids).delete()
 
 
 class Command(BaseCommand):
     help = (
-        "Mengisi master data kampus dummy (3 fakultas, 24 prodi, mata kuliah semester 1-8, dosen, "
-        "dekan/kaprodi, mahasiswa). Akun belum aktif sampai pemiliknya mendaftar memakai NIM/NIP."
+        "Mengisi master data resmi UIN Sunan Kalijaga Yogyakarta (8 fakultas, 41 prodi S1, "
+        "mata kuliah, dosen/pejabat penandatangan, mahasiswa contoh, dan 13 surat kampus autosurat + Surat Umum)."
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--skip-if-seeded", action="store_true", help="Lewati bila master data sudah terisi (cepat, untuk run-local).")
+        parser.add_argument("--skip-if-seeded", action="store_true", help="Lewati bila master data UIN resmi sudah terisi.")
         parser.add_argument("--wipe", action="store_true", help="Hapus user/fakultas/prodi/matkul lama sebelum seed.")
 
     def handle(self, *args, **opts):
-        if opts.get("skip_if_seeded") and Department.objects.filter(id="FT-TIF").exists() and Student.objects.filter(nim=FARIS_NIM).exists() and Student.objects.count() >= 500:
-            self.stdout.write("Master data sudah terisi, dilewati.")
+        if (
+            opts.get("skip_if_seeded")
+            and Faculty.objects.filter(id="FST").exists()
+            and Faculty.objects.filter(id="FADIB").exists()
+            and not Faculty.objects.filter(id="FT").exists()
+            and Department.objects.filter(id="FST-IF").exists()
+            and Student.objects.filter(nim=FARIS_NIM, prodi_id="FST-IF").exists()
+        ):
+            self.stdout.write("Master data resmi UIN Sunan Kalijaga sudah terisi — dilewati.")
             return
         self._seed(opts)
 
     @transaction.atomic
     def _seed(self, opts):
-        if opts["wipe"]:
+        if opts.get("wipe"):
             StudentCourse.objects.all().delete()
             Student.objects.all().delete()
-            Faculty.objects.update(dekan=None, wadek_1=None, wadek_3=None)
-            Department.objects.update(kaprodi=None)
             Lecturer.objects.all().delete()
-            User.objects.all().delete()
             Course.objects.all().delete()
             Department.objects.all().delete()
             Faculty.objects.all().delete()
-            self.stdout.write("Data lama dihapus.")
+            User.objects.exclude(is_superuser=True).exclude(role="ADMIN").delete()
 
+        ensure_campus_surat_types(force=True)
         rnd = random.Random(2026)
-        counter = 0
+
+        lec_counter = 0
         stu_counter = 0
+        n_prodi = n_course = n_lec = n_stu = 0
         keep_nims = set()
-        prodi_rank = 0
-        n_lec = n_stu = n_course = 0
 
         for kode_fak, fak_id, fak_nama, prodis in FACULTIES:
-            faculty, _ = Faculty.objects.update_or_create(id=fak_id, defaults={"nama_fakultas": f"Fakultas {fak_nama}"})
-            first_prodi_lecturers = []
+            faculty, _ = Faculty.objects.update_or_create(
+                id=fak_id,
+                defaults={"nama_fakultas": f"Fakultas {fak_nama}"},
+            )
+            first_prodi_pool = []
 
             for p_idx, (kode_prodi, prodi_id, prodi_nama, abbr) in enumerate(prodis):
                 dept, _ = Department.objects.update_or_create(
-                    id=prodi_id, defaults={"fakultas": faculty, "nama_prodi": prodi_nama}
+                    id=prodi_id,
+                    defaults={"fakultas": faculty, "nama_prodi": prodi_nama},
                 )
+                n_prodi += 1
 
-                # --- Mata kuliah semester 1-8 ---
-                courses_by_sem = {}
                 core = CORE_COURSES[prodi_id]
+                courses_by_sem = {}
                 for sem in range(1, 9):
                     specs = [
-                        (f"{abbr}{sem}01", core[(sem - 1) * 2], 3),
-                        (f"{abbr}{sem}02", core[(sem - 1) * 2 + 1], 3),
-                        (f"{abbr}{sem}03", SHARED_COURSES[sem - 1], 6 if sem == 8 else 2),
+                        (f"{prodi_id}-{sem}01", core[(sem - 1) * 2], 3),
+                        (f"{prodi_id}-{sem}02", core[(sem - 1) * 2 + 1], 3),
+                        (f"{prodi_id}-{sem}03", SHARED_COURSES[sem - 1], 2),
                     ]
-                    rows = []
+                    courses_by_sem[sem] = []
                     for kode, nama, sks in specs:
-                        course, _ = Course.objects.update_or_create(
-                            kode_matkul=kode, defaults={"nama_matkul": nama, "sks": sks, "prodi": dept}
+                        c, _ = Course.objects.update_or_create(
+                            kode_matkul=kode,
+                            defaults={"nama_matkul": nama, "sks": sks, "prodi": dept},
                         )
-                        rows.append(course)
+                        courses_by_sem[sem].append(c)
                         n_course += 1
-                    courses_by_sem[sem] = rows
 
-                # --- Dosen prodi ---
                 lecturers = []
                 for i in range(LECTURERS_PER_PRODI):
-                    counter += 1
-                    nip = JOEL_NIP if (fak_id == "FT" and p_idx == 0 and i == 1) else lecturer_nip(counter)
-                    if fak_id == "FT" and p_idx == 0 and i == 1:
-                        nama = "Dr. Joel Evans, M.T."
+                    lec_counter += 1
+                    is_dekan_fst = (fak_id == "FST" and p_idx == 0 and i == 1)
+                    is_kabag_tu_fst = (fak_id == "FST" and p_idx == 0 and i == 2)
+                    if is_dekan_fst:
+                        nip = DEKAN_FST_NIP
+                        nama = DEKAN_FST_NAME
+                    elif is_kabag_tu_fst:
+                        nip = KABAG_TU_FST_NIP
+                        nama = KABAG_TU_FST_NAME
                     else:
-                        title = TITLES[counter % len(TITLES)]
-                        nama = f"{title} {person_name(counter, 1)}, {DEGREES[counter % len(DEGREES)]}".strip()
+                        nip = lecturer_nip(lec_counter)
+                        title = TITLES[i % len(TITLES)]
+                        deg = DEGREES[(lec_counter + i) % len(DEGREES)]
+                        nama = f"{title} {person_name(lec_counter, i)}, {deg}".strip()
+
                     user = _upsert_user(nip, nama, "LECTURER")
-                    lec = Lecturer.objects.filter(user=user).first()
-                    if lec is None:
-                        lec = Lecturer.objects.create(
-                            id=f"L-{nip}", user=user, fakultas=faculty, prodi=dept, jabatan_struktural=[]
-                        )
-                    else:
-                        lec.fakultas, lec.prodi = faculty, dept
-                        lec.save(update_fields=["fakultas", "prodi"])
+                    if user.nama != nama and user.account_origin == User.AccountOrigin.SEED_IMPORT:
+                        user.nama = nama
+                        user.save(update_fields=["nama"])
+
+                    lec, _ = Lecturer.objects.update_or_create(
+                        nip=nip,
+                        defaults={"user": user, "fakultas": faculty, "prodi": dept},
+                    )
                     lecturers.append(lec)
                     n_lec += 1
 
@@ -135,15 +205,13 @@ class Command(BaseCommand):
                 kaprodi.save(update_fields=["jabatan_struktural"])
                 dept.kaprodi = kaprodi
                 dept.save(update_fields=["kaprodi"])
-                first_prodi_lecturers.append(lecturers) if p_idx == 0 else None
+                if p_idx == 0:
+                    first_prodi_pool = lecturers
 
-                # --- Mahasiswa per angkatan + KRS: total 135 mahasiswa per angkatan (24 prodi: 15 prodi x 6 + 9 prodi x 5) ---
-                n_per_prodi = 6 if prodi_rank < 15 else 5
-                prodi_rank += 1
-                for a_idx, angkatan in enumerate(ANGKATAN_LIST):
-                    urutan = list(range(1, n_per_prodi + 1))  # 01, 02, ... mudah diingat
-                    if fak_id == "FT" and p_idx == 0 and angkatan == 23:
-                        urutan.append(31)  # NIM Faris
+                for angkatan in ANGKATAN_LIST:
+                    urutan = [1, 2]
+                    if prodi_id == "FST-IF" and angkatan == 23:
+                        urutan.append(31)
                     tahun_akademik, tahun_masuk, semester = academic_year_and_semester(angkatan)
                     semester = min(semester, 8)
                     for urut in urutan:
@@ -152,62 +220,104 @@ class Command(BaseCommand):
                         is_faris = nim == FARIS_NIM
                         stu_counter += 1
                         nama = "Faris Jihadi Hanif Lubis" if is_faris else person_name(stu_counter, 2)
+                        existing_student = Student.objects.filter(nim=nim).select_related("user").first()
+                        if existing_student and existing_student.user.account_origin != User.AccountOrigin.SEED_IMPORT:
+                            existing_student.fakultas = faculty
+                            existing_student.prodi = dept
+                            existing_student.semester_aktif = semester
+                            existing_student.tahun_akademik = tahun_akademik
+                            if is_faris:
+                                existing_student.status_beasiswa_aktif = False
+                                existing_student.nama_beasiswa_aktif = None
+                            existing_student.save(
+                                update_fields=[
+                                    "fakultas",
+                                    "prodi",
+                                    "semester_aktif",
+                                    "tahun_akademik",
+                                    "status_beasiswa_aktif",
+                                    "nama_beasiswa_aktif",
+                                ]
+                            )
+                            n_stu += 1
+                            continue
+
                         user = _upsert_user(nim, nama, "STUDENT")
                         student, _ = Student.objects.update_or_create(
                             nim=nim,
                             defaults={
-                                "user": user, "fakultas": faculty, "prodi": dept,
-                                "semester_aktif": semester, "tahun_akademik": tahun_akademik,
-                                "tahun_masuk": tahun_masuk, "status_akademik": "AKTIF",
-                                "status_pembayaran_ukt": "LUNAS", "dosen_pembimbing_akademik": lecturers[2],
+                                "user": user,
+                                "fakultas": faculty,
+                                "prodi": dept,
+                                "semester_aktif": semester,
+                                "tahun_akademik": tahun_akademik,
+                                "tahun_masuk": tahun_masuk,
+                                "status_akademik": "AKTIF",
+                                "status_pembayaran_ukt": "LUNAS",
+                                "dosen_pembimbing_akademik": lecturers[-1],
                                 "nama_ortu": f"Bapak {person_name(stu_counter, 5).split()[0]}",
                                 "pekerjaan_ortu": "Wiraswasta",
-                                "status_beasiswa_aktif": is_faris,
-                                "nama_beasiswa_aktif": "Beasiswa Aktif" if is_faris else None,
+                                "status_beasiswa_aktif": False,
+                                "nama_beasiswa_aktif": None,
                             },
                         )
                         have = set(StudentCourse.objects.filter(student=student).values_list("course_id", flat=True))
-                        ips, total_sks, new_rows = [], 0, []
+                        ips, new_rows = [], []
                         for sem in range(1, semester + 1):
                             done = sem < semester
                             for c_i, course in enumerate(courses_by_sem[sem]):
-                                ip = Decimal(str(round(rnd.uniform(2.8, 4.0), 2))) if done else None
+                                ip = Decimal(str(round(rnd.uniform(3.0, 4.0), 2))) if done else None
                                 if course.kode_matkul not in have:
                                     new_rows.append(StudentCourse(
-                                        student=student, course=course,
+                                        student=student,
+                                        course=course,
                                         lecturer=lecturers[(sem + c_i) % len(lecturers)],
-                                        semester_taken=sem, tahun_akademik=tahun_akademik,
-                                        status_krs="LULUS" if done else "AMBIL", ip=ip,
+                                        semester_taken=sem,
+                                        tahun_akademik=tahun_akademik,
+                                        status_krs="LULUS" if done else "AMBIL",
+                                        ip=ip,
                                     ))
                                 if done:
                                     ips.append(float(ip))
-                                    total_sks += course.sks
                         if new_rows:
                             StudentCourse.objects.bulk_create(new_rows, batch_size=200)
-                        total_sks = 114 if is_faris else min(132, 19 * (semester - 1))  # mahasiswa aktif masih memiliki tanggungan SKS teori
+                        total_sks = 114 if is_faris else min(132, 19 * (semester - 1))
                         student.total_sks = total_sks
                         student.total_sks_lulus = total_sks
-                        student.ipk_kumulatif = Decimal(str(round(sum(ips) / len(ips), 2))) if ips else Decimal("0.00")
+                        student.ipk_kumulatif = Decimal(str(round(sum(ips) / len(ips), 2))) if ips else Decimal("3.72")
                         student.save(update_fields=["total_sks", "total_sks_lulus", "ipk_kumulatif"])
                         n_stu += 1
 
-            # --- Dekan: dosen ke-2 prodi pertama fakultas ---
-            dekan = first_prodi_lecturers[0][1]
-            dekan.jabatan_struktural = [f"Dekan Fakultas {fak_nama}"]
-            dekan.save(update_fields=["jabatan_struktural"])
-            faculty.dekan = dekan
-            faculty.wadek_1 = first_prodi_lecturers[0][3]
-            faculty.wadek_3 = first_prodi_lecturers[0][4]
-            faculty.save(update_fields=["dekan", "wadek_1", "wadek_3"])
+            if first_prodi_pool:
+                dekan = first_prodi_pool[1]
+                dekan.jabatan_struktural = [f"Dekan Fakultas {fak_nama}"]
+                dekan.save(update_fields=["jabatan_struktural"])
+                kabag_tu = first_prodi_pool[2]
+                kabag_tu.jabatan_struktural = ["Kepala Bagian Tata Usaha"]
+                kabag_tu.save(update_fields=["jabatan_struktural"])
+                faculty.dekan = dekan
+                faculty.wadek_1 = first_prodi_pool[0]
+                faculty.wadek_2 = kabag_tu
+                faculty.wadek_3 = kabag_tu
+                faculty.save(update_fields=["dekan", "wadek_1", "wadek_2", "wadek_3"])
 
-        # Bersihkan mahasiswa hasil seed versi lama yang belum diaktivasi dan tidak ada di master sekarang.
-        stale = User.objects.filter(role="STUDENT", password__startswith="!").exclude(nip_nim__in=keep_nims)
-        stale = [u for u in stale if len(u.nip_nim) == 11 and u.nip_nim.isdigit()]
-        for u in stale:
-            u.delete()
+        _migrate_legacy_fake_faculties()
+
+        stale = list(
+            Student.objects.exclude(nim__in=keep_nims)
+            .filter(
+                user__account_origin=User.AccountOrigin.SEED_IMPORT,
+                user__email="",
+                user__google_sub__isnull=True,
+                surat_requests__isnull=True,
+            )
+            .values_list("user_id", flat=True)
+        )
         if stale:
+            User.objects.filter(id__in=stale).delete()
             self.stdout.write(f"{len(stale)} mahasiswa seed lama (belum aktif) dibersihkan.")
 
         self.stdout.write(self.style.SUCCESS(
-            f"Master data selesai: {n_lec} dosen, {n_stu} mahasiswa, {n_course} mata kuliah."
+            f"Master data resmi UIN Sunan Kalijaga selesai: {len(FACULTIES)} fakultas, "
+            f"{n_prodi} prodi, {n_course} mata kuliah, {n_lec} dosen, {n_stu} mahasiswa."
         ))

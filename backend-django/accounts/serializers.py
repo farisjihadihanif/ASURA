@@ -62,8 +62,8 @@ class GetMeResponseSerializer(serializers.Serializer):
         help_text="Berisi objek profil sesuai role (Student/Lecturer) atau {} jika kosong",
         default={
             "nim": "23106050031",
-            "prodi": "Teknik Informatika",
-            "fakultas": "Fakultas Teknik",
+            "prodi": "Informatika",
+            "fakultas": "Fakultas Sains dan Teknologi",
         },
     )
 
