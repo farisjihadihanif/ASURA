@@ -5,17 +5,34 @@ from ..models import SuratRequest, SuratApproval, SuratAttachment, SuratAuditLog
 from .notifications import notify_user
 
 def resolve_official_approver(student, kode_surat=None):
-    """Penyetuju surat kampus berdasarkan jabatan (tanpa admin):
-    surat keterangan aktif kuliah dan UKT -> Dekan; semua surat lain -> Ketua Program Studi.
-    Bila jabatan terkait kosong, jatuh ke jabatan lainnya."""
-    from .campus_catalog import DEKAN_SURAT_CODES
+    """Penyetuju/penandatangan resmi surat kampus tingkat Fakultas UIN Sunan Kalijaga:
+    - SK-MK, SK-PS, SK-LL, SI-MAG, SI-PKL -> Dekan Fakultas
+    - SK-TB, SK-BB (Kemahasiswaan/Beasiswa) -> Wakil Dekan III (a.n. Dekan), fallback Dekan
+    - SK-HT, SI-TL, SI-PMK, SI-SP, SI-PTA, SR-PNL (Akademik/Penelitian) -> Wakil Dekan I (a.n. Dekan), fallback Dekan
+    - Kode lain di luar 13 surat fakultas -> Kaprodi, fallback Dekan."""
+    from .campus_catalog import DEKAN_SURAT_CODES, WADEK_1_SURAT_CODES, WADEK_3_SURAT_CODES
 
     prodi = getattr(student, 'prodi', None)
     fakultas = getattr(student, 'fakultas', None)
-    kaprodi = getattr(prodi, 'kaprodi', None)
     dekan = getattr(fakultas, 'dekan', None)
-    primary, secondary = (dekan, kaprodi) if str(kode_surat or '').upper() in DEKAN_SURAT_CODES else (kaprodi, dekan)
-    return primary or secondary or getattr(student, 'dosen_pembimbing_akademik', None)
+    wadek_1 = getattr(fakultas, 'wadek_1', None)
+    wadek_3 = getattr(fakultas, 'wadek_3', None)
+    kaprodi = getattr(prodi, 'kaprodi', None)
+    kode = str(kode_surat or '').strip().upper()
+
+    if kode in DEKAN_SURAT_CODES:
+        order = (dekan, wadek_1, wadek_3, kaprodi)
+    elif kode in WADEK_3_SURAT_CODES:
+        order = (wadek_3, dekan, wadek_1, kaprodi)
+    elif kode in WADEK_1_SURAT_CODES:
+        order = (wadek_1, dekan, wadek_3, kaprodi)
+    else:
+        order = (kaprodi, dekan, wadek_1, wadek_3)
+
+    for candidate in order:
+        if candidate is not None:
+            return candidate
+    return getattr(student, 'dosen_pembimbing_akademik', None)
 
 
 def create_approval_workflow_for_request(surat_req, student):

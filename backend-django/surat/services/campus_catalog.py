@@ -1,7 +1,12 @@
 from typing import List, Dict, Any
 
-# Surat kampus yang ditandatangani langsung oleh Dekan (sesuai template autosurat.uin-suka.ac.id).
-DEKAN_SURAT_CODES = {"SK-MK", "SI-MAG", "SI-PKL"}
+# Pembagian kewenangan penandatangan resmi tingkat Fakultas UIN Sunan Kalijaga (autosurat.uin-suka.ac.id):
+# - DEKAN   : Surat Keterangan Masih Kuliah, Pindah Studi, Lulus, serta Izin Magang & PKL/PPL/KP
+# - WADEK_3 : Surat bidang Kemahasiswaan (Tidak Sedang Menerima Beasiswa & Berkelakuan Baik) — a.n. Dekan
+# - WADEK_1 : Surat bidang Akademik & Penelitian (Habis Teori, Tugas Lapangan, Penelitian, Studi Pendahuluan) — a.n. Dekan
+DEKAN_SURAT_CODES = {"SK-MK", "SK-PS", "SK-LL", "SI-MAG", "SI-PKL"}
+WADEK_3_SURAT_CODES = {"SK-TB", "SK-BB"}
+WADEK_1_SURAT_CODES = {"SK-HT", "SI-TL", "SI-PMK", "SI-SP", "SI-PTA", "SR-PNL"}
 
 # Tepat 13 jenis surat resmi sesuai menu "Surat Keluar Mahasiswa -> Buat Surat" di autosurat.uin-suka.ac.id
 CAMPUS_SURAT_CATALOG: List[Dict[str, Any]] = [

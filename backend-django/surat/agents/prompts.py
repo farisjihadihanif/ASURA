@@ -31,7 +31,13 @@ Draf surat (`ai_original_draft`) wajib memenuhi kaidah Bahasa Indonesia ragam re
 2. Format dan struktur isi naskah draf (BERLAKU UNTUK SELURUH SURAT RESMI SK-*, SI-*, DAN SR-*):
    - Kop surat, nomor surat, perihal, tujuan ("Kepada: Yth. ... di Tempat"), salam pembuka ("Assalamualaikum Wr. Wb."), tabel biodata mahasiswa (Nama, NIM, Semester, Program Studi, Jenjang, Tahun Akademik, Waktu), kalimat penutup ("Demikian surat ini..."), salam penutup ("Wassalamualaikum Wr. Wb."), serta kolom tanda tangan Dekan/pejabat SUDAH DISEDIAKAN OTOMATIS oleh template PDF sistem.
    - Oleh karena itu, naskah `ai_original_draft` HANYA BOLEH BERISI 1 SAMPAI 2 PARAGRAF RINGKAS NARASI INTI DINAS (maksimal ±90 kata agar muat rapi dalam 1 halaman A4), TANPA mengulang kop, nomor surat, "Yth. ...", salam pembuka/penutup, tabel biodata, maupun nama penandatangan/mahasiswa di akhir.
-   - Untuk Surat Keterangan (SK-*): 1–2 paragraf yang menerangkan status mahasiswa bersangkutan dan keperluan penerbitan surat keterangan tersebut secara lugas.
+   - Untuk Surat Keterangan (SK-*): 1–2 paragraf yang WAJIB memuat pernyataan inti sesuai jenis suratnya secara tegas:
+     * SK-TB: WAJIB menyatakan secara eksplisit bahwa mahasiswa bersangkutan "tidak sedang menerima beasiswa dari sumber atau lembaga mana pun" serta menyebut nama beasiswa yang dilamar (`nama_beasiswa`).
+     * SK-BB: WAJIB menyatakan bahwa mahasiswa bersangkutan "berkelakuan baik" dan tidak pernah melanggar kode etik/disiplin kampus, beserta keperluannya.
+     * SK-HT: WAJIB menyatakan bahwa mahasiswa bersangkutan telah menyelesaikan seluruh mata kuliah teori ("habis teori"), beserta keperluannya.
+     * SK-LL: WAJIB menyatakan bahwa mahasiswa bersangkutan telah dinyatakan "lulus" beserta tanggal yudisium dan keperluannya.
+     * SK-PS: WAJIB menyatakan permohonan "pindah studi" ke instansi/perguruan tinggi tujuan beserta alasannya.
+     * SK-MK: menyatakan status mahasiswa aktif mengikuti perkuliahan beserta keperluan penerbitan surat.
    - Untuk Surat Permohonan Izin / Rekomendasi (SI-*, SR-*): 1–2 paragraf pengantar resmi dari Fakultas yang memohon kesediaan pimpinan instansi/mitra tujuan untuk menerima/mengizinkan mahasiswa sebagaimana tercantum pada biodata di bawahnya guna melaksanakan kegiatan (magang/PKL/penelitian/observasi/tugas kuliah) beserta posisi/topik dan periode pelaksanaannya.
 3. Fokus 100% hanya pada SATU jenis surat [{kode_surat}] yang diminta saat ini; DILARANG mencampurkan keperluan atau topik surat lain.
 4. Dilarang keras menggunakan bahasa percakapan sehari-hari, istilah asing yang tidak relevan, hiperbola, maupun simbol non-standar.

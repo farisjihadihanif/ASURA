@@ -105,11 +105,74 @@ def _build_safe_official_fallback_body(
     ).strip()
     posisi = str(payload.get("posisi_magang") or payload.get("posisi_dilamar") or "").strip()
     keperluan = str(payload.get("keperluan_surat") or payload.get("keperluan") or "").strip()
+    nama_beasiswa = str(payload.get("nama_beasiswa") or keperluan or "").strip()
+    alasan_pindah = str(payload.get("alasan_pindah") or "").strip()
+    tanggal_yudisium = _localize_tanggal_id(payload.get("tanggal_yudisium") or "")
+    mata_kuliah = str(payload.get("mata_kuliah") or "").strip()
     judul = str(payload.get("judul_penelitian") or payload.get("judul_skripsi") or "").strip()
     t_mulai = _localize_tanggal_id(payload.get("tanggal_mulai") or "")
     t_selesai = _localize_tanggal_id(payload.get("tanggal_selesai") or "")
-    periode_str = f" pada periode {t_mulai} sampai dengan {t_selesai}" if (t_mulai and t_selesai) else (f" mulai {t_mulai}" if t_mulai else "")
+    periode_str = (
+        f" pada periode {t_mulai} sampai dengan {t_selesai}"
+        if (t_mulai and t_selesai)
+        else (f" pada tanggal {t_mulai}" if t_mulai else "")
+    )
 
+    if kode == "SK-TB":
+        beasiswa_str = (
+            f" untuk melengkapi persyaratan pendaftaran {nama_beasiswa}"
+            if nama_beasiswa
+            else " untuk keperluan pengajuan beasiswa"
+        )
+        return (
+            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa aktif pada Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta, dan berdasarkan data "
+            f"kemahasiswaan yang berlaku saat ini yang bersangkutan tidak sedang menerima beasiswa dari sumber "
+            f"atau lembaga mana pun.\n"
+            f"Surat keterangan ini diterbitkan{beasiswa_str} sesuai dengan data akademik dan kemahasiswaan yang berlaku."
+        )
+    if kode == "SK-BB":
+        kep_str = f" untuk keperluan {keperluan}" if keperluan else ""
+        return (
+            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa aktif pada Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta, senantiasa berkelakuan baik, "
+            f"menaati tata tertib kampus, serta tidak pernah tercatat melakukan pelanggaran kode etik maupun disiplin akademik.\n"
+            f"Surat keterangan ini diterbitkan{kep_str} sesuai dengan data kemahasiswaan yang berlaku."
+        )
+    if kode == "SK-HT":
+        kep_str = f" untuk keperluan {keperluan}" if keperluan else ""
+        return (
+            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa pada Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta dan telah menyelesaikan "
+            f"seluruh beban mata kuliah teori (habis teori) sesuai ketentuan kurikulum yang berlaku.\n"
+            f"Surat keterangan ini diterbitkan{kep_str} sesuai dengan data akademik yang berlaku."
+        )
+    if kode == "SK-PS":
+        tujuan_str = f" ke {instansi}" if instansi and instansi != "Instansi Tujuan" else ""
+        alasan_str = f" dengan alasan {alasan_pindah}" if alasan_pindah else ""
+        return (
+            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa pada Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta dan telah mengajukan "
+            f"permohonan pindah studi{tujuan_str}{alasan_str}.\n"
+            f"Surat keterangan pindah studi ini diterbitkan sebagai kelengkapan administrasi perpindahan studi sesuai ketentuan yang berlaku."
+        )
+    if kode == "SK-LL":
+        yudisium_str = f" pada yudisium tanggal {tanggal_yudisium}" if tanggal_yudisium else ""
+        kep_str = f" untuk keperluan {keperluan}" if keperluan else ""
+        return (
+            f"Mahasiswa tersebut di atas telah menyelesaikan seluruh kewajiban akademik dan dinyatakan lulus pada "
+            f"Program Studi {prodi_mhs}, Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta"
+            f"{yudisium_str}.\n"
+            f"Surat keterangan lulus ini diterbitkan{kep_str} sambil menunggu diterbitkannya ijazah resmi."
+        )
+    if kode == "SK-MK":
+        kep_str = f" untuk keperluan {keperluan}" if keperluan else ""
+        return (
+            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa aktif pada Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta dan masih aktif mengikuti "
+            f"kegiatan perkuliahan pada tahun akademik yang berjalan.\n"
+            f"Surat keterangan ini diterbitkan{kep_str} sesuai dengan data akademik yang berlaku."
+        )
     if kode in ("SI-MAG", "SI-PKL"):
         kegiatan = "Praktik Kerja Lapangan (PKL)" if kode == "SI-PKL" else "Magang"
         posisi_str = f" pada posisi/bidang {posisi}" if posisi else ""
@@ -119,25 +182,37 @@ def _build_safe_official_fallback_body(
             f"kami memohon kesediaan Bapak/Ibu untuk berkenan menerima dan memberikan izin pelaksanaan {kegiatan} di {instansi}"
             f"{posisi_str}{periode_str} bagi mahasiswa kami dengan data sebagai berikut:"
         )
-    if kode in ("SI-PTA", "SR-PNL", "SI-SP", "SI-TL", "SI-PMK"):
+    if kode == "SI-TL":
+        topik_str = f" terkait {keperluan}" if keperluan else ""
+        return (
+            f"Dengan hormat, dalam rangka pelaksanaan kegiatan tugas lapangan mahasiswa Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta{topik_str}, kami memohon "
+            f"kesediaan Bapak/Ibu untuk memberikan izin pelaksanaan tugas lapangan di {instansi}{periode_str} bagi mahasiswa kami berikut ini:"
+        )
+    if kode == "SI-PMK":
+        mk_str = f" mata kuliah {mata_kuliah}" if mata_kuliah else ""
         topik_str = f' dengan topik/judul "{judul}"' if judul else ""
         return (
-            f"Dengan hormat, dalam rangka pelaksanaan kegiatan akademik mahasiswa Program Studi {prodi_mhs}, "
+            f"Dengan hormat, dalam rangka pelaksanaan penelitian{mk_str} mahasiswa Program Studi {prodi_mhs}, "
             f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta, kami memohon kesediaan Bapak/Ibu "
-            f"untuk memberikan izin kegiatan di {instansi}{topik_str}{periode_str} bagi mahasiswa kami berikut ini:"
+            f"untuk memberikan izin penelitian di {instansi}{topik_str} bagi mahasiswa kami berikut ini:"
         )
-    if kode.startswith("SK-"):
-        kep_str = f" untuk keperluan {keperluan}" if keperluan else ""
+    if kode in ("SI-PTA", "SR-PNL", "SI-SP"):
+        jenis_keg = (
+            "studi pendahuluan"
+            if kode == "SI-SP"
+            else ("rekomendasi penelitian" if kode == "SR-PNL" else "penelitian tugas akhir/skripsi")
+        )
+        topik_str = f' dengan judul "{judul}"' if judul else ""
         return (
-            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa pada Program Studi {prodi_mhs}, "
-            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta. "
-            f"Surat keterangan ini diterbitkan{kep_str} sesuai dengan data akademik yang berlaku."
+            f"Dengan hormat, dalam rangka pelaksanaan {jenis_keg} mahasiswa Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta, kami memohon kesediaan Bapak/Ibu "
+            f"untuk memberikan izin dan dukungan pelaksanaan kegiatan di {instansi}{topik_str}{periode_str} bagi mahasiswa kami berikut ini:"
         )
     return (
         f"Dengan hormat, bersama ini kami sampaikan permohonan {nama_surat} dari Fakultas {fakultas_clean} "
         f"Universitas Islam Negeri Sunan Kalijaga Yogyakarta untuk mahasiswa kami dengan identitas sebagaimana tercantum di bawah ini."
     )
-
 
 def clean_letter_body_text(raw_isi: str, is_custom: bool = False) -> str:
     text = str(raw_isi or "").replace("`", "").strip()
@@ -250,8 +325,17 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
 
     if not is_custom:
         low_isi = isi_clean.lower()
+        beasiswa_target = str(payload.get("nama_beasiswa") or "").strip().lower()
+        missing_core_substance = (
+            (kode_surat == "SK-TB" and ("beasiswa" not in low_isi or "tidak" not in low_isi or (beasiswa_target and beasiswa_target not in low_isi)))
+            or (kode_surat == "SK-BB" and not any(k in low_isi for k in ("berkelakuan baik", "tata tertib", "kode etik", "pelanggaran")))
+            or (kode_surat == "SK-HT" and not any(k in low_isi for k in ("habis teori", "mata kuliah teori", "beban teori", "seluruh mata kuliah")))
+            or (kode_surat == "SK-LL" and not any(k in low_isi for k in ("lulus", "yudisium")))
+            or (kode_surat == "SK-PS" and "pindah" not in low_isi)
+        )
         is_bad_official_draft = (
             not isi_clean
+            or missing_core_substance
             or "mahkun student" in low_isi
             or "selamat membaca" in low_isi
             or "ini adalah surat" in low_isi
@@ -458,8 +542,15 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
             <p style="margin: 0 0 14px 0; font-style: italic;">Wassalamualaikum Wr. Wb.</p>
             """
 
-        jab_low = jabatan_pejabat.lower()
-        is_an_dekan = not any(k in jab_low for k in ("dekan", "direktur", "rektor", "koordinator"))
+        jab_low = jabatan_pejabat.lower().strip()
+        is_wakil_pimpinan = jab_low.startswith(("wakil dekan", "wadek", "wakil direktur", "wakil rektor"))
+        is_top_leader = (
+            not is_wakil_pimpinan
+            and any(k in jab_low for k in ("dekan", "direktur", "rektor", "koordinator"))
+        )
+        is_an_dekan = not is_top_leader
+        if is_an_dekan and is_wakil_pimpinan:
+            jabatan_pejabat = re.sub(r"\s+Fakultas\s+.*$", "", jabatan_pejabat, flags=re.IGNORECASE).strip() or jabatan_pejabat
         an_line = "a.n. Dekan<br/>" if is_an_dekan else ""
         signature_mode = normalize_signature_mode(
             context_data.get("signature_mode") or payload.get("_signature_mode")
