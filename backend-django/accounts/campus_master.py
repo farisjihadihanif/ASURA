@@ -1,9 +1,10 @@
-"""Master data resmi Fakultas & Program Studi UIN Sunan Kalijaga Yogyakarta.
+"""Master data resmi Fakultas, Unit, & Program Studi UIN Sunan Kalijaga Yogyakarta.
 
 Format NIM (11 digit):  AA JJ FF PPP UU
   AA  = 2 digit angkatan (23 = masuk 2023)
   JJ  = 2 digit jenjang (10 = Sarjana/S1, 20 = Magister/S2, 30 = Doktor/S3)
   FF  = 2 digit kode fakultas resmi UIN Sunan Kalijaga Yogyakarta:
+        00 = Pascasarjana (PPS)
         10 = Fakultas Adab dan Ilmu Budaya (FADIB)
         20 = Fakultas Dakwah dan Komunikasi (FDK)
         30 = Fakultas Syari'ah dan Hukum (FSH)
@@ -12,10 +13,16 @@ Format NIM (11 digit):  AA JJ FF PPP UU
         60 = Fakultas Sains dan Teknologi (FST)
         70 = Fakultas Ilmu Sosial dan Humaniora (FISHUM)
         80 = Fakultas Ekonomi dan Bisnis Islam (FEBI)
+        90 = Fakultas Kedokteran dan Ilmu Kesehatan (FKIK)
+        01 = Rektorat UIN Sunan Kalijaga Yogyakarta (REKTORAT)
   PPP = 3 digit kode program studi (mis. 500 = Informatika pada FST -> 60500)
   UU  = 2 digit nomor urut mahasiswa
 """
+import csv
 from datetime import datetime
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
 
 SEMESTER_CODE = {"GANJIL": "10", "GENAP": "20"}
 JENJANG_BY_CODE = {
@@ -24,12 +31,16 @@ JENJANG_BY_CODE = {
     "30": "Doktor",
 }
 
+NON_FAKULTAS_PREFIX_IDS = {"PPS", "REKTORAT"}
+
 FACULTIES = [
     ("10", "FADIB", "Adab dan Ilmu Budaya", [
         ("100", "FADIB-BSA", "Bahasa dan Sastra Arab", "BSA"),
         ("200", "FADIB-SPI", "Sejarah dan Kebudayaan Islam", "SKI"),
         ("400", "FADIB-IP", "Ilmu Perpustakaan", "IP"),
         ("500", "FADIB-SI", "Sastra Inggris", "SI"),
+        ("600", "FADIB-KSB", "Kajian Sastra dan Budaya (S2)", "KSB"),
+        ("700", "FADIB-PSI", "Perpustakaan dan Sains Informasi (S2)", "PSI"),
     ]),
     ("20", "FDK", "Dakwah dan Komunikasi", [
         ("100", "FDK-KPI", "Komunikasi dan Penyiaran Islam", "KPI"),
@@ -44,6 +55,7 @@ FACULTIES = [
         ("600", "FSH-PM", "Perbandingan Mazhab", "PM"),
         ("700", "FSH-HTN", "Hukum Tata Negara", "HTN"),
         ("800", "FSH-HES", "Hukum Ekonomi Syariah", "HES"),
+        ("900", "FSH-IS", "Ilmu Syari'ah (S2/S3)", "IS"),
     ]),
     ("40", "FITK", "Ilmu Tarbiyah dan Keguruan", [
         ("100", "FITK-PAI", "Pendidikan Agama Islam", "PAI"),
@@ -62,6 +74,7 @@ FACULTIES = [
         ("300", "FUPI-IAT", "Ilmu Al-Qur'an dan Tafsir", "IAT"),
         ("400", "FUPI-SA", "Sosiologi Agama", "SA"),
         ("500", "FUPI-ILHA", "Ilmu Hadis", "ILHA"),
+        ("600", "FUPI-SI", "Studi Islam", "SI"),
     ]),
     ("60", "FST", "Sains dan Teknologi", [
         ("100", "FST-MT", "Matematika", "MT"),
@@ -70,11 +83,16 @@ FACULTIES = [
         ("400", "FST-BI", "Biologi", "BI"),
         ("500", "FST-IF", "Informatika", "IF"),
         ("600", "FST-TI", "Teknik Industri", "TI"),
+        ("700", "FST-ARS", "Arsitektur", "ARS"),
+        ("800", "FST-SBM", "Sains Biomedis", "SBM"),
+        ("850", "FST-BD", "Bisnis Digital", "BD"),
+        ("900", "FST-TPH", "Teknologi Produksi Halal (D4)", "TPH"),
     ]),
     ("70", "FISHUM", "Ilmu Sosial dan Humaniora", [
         ("100", "FISHUM-PSI", "Psikologi", "PSI"),
         ("200", "FISHUM-SOS", "Sosiologi", "SOS"),
         ("300", "FISHUM-IKOM", "Ilmu Komunikasi", "IKOM"),
+        ("400", "FISHUM-MK", "Media dan Komunikasi (S2)", "MK"),
     ]),
     ("80", "FEBI", "Ekonomi dan Bisnis Islam", [
         ("100", "FEBI-ES", "Ekonomi Syariah", "ES"),
@@ -82,18 +100,49 @@ FACULTIES = [
         ("300", "FEBI-MKS", "Manajemen Keuangan Syariah", "MKS"),
         ("400", "FEBI-AKS", "Akuntansi Syariah", "AKS"),
     ]),
+    ("90", "FKIK", "Kedokteran dan Ilmu Kesehatan", [
+        ("100", "FKIK-KED", "Kedokteran", "KED"),
+        ("200", "FKIK-PPD", "Pendidikan Profesi Dokter", "PPD"),
+    ]),
+    ("00", "PPS", "Pascasarjana", [
+        ("100", "PPS-IIS", "Interdisciplinary Islamic Studies (S2)", "IIS"),
+        ("200", "PPS-SI", "Studi Islam (S3)", "SI"),
+    ]),
+    ("01", "REKTORAT", "Rektorat UIN Sunan Kalijaga Yogyakarta", [
+        ("100", "REKTORAT-UMUM", "Rektorat dan Biro Universitas", "REK"),
+    ]),
 ]
 
 FACULTY_META = {
-    "FADIB": {"dekan_code": "DA", "tu_code": "TA", "website": "http://adab.uin-suka.ac.id", "telp": "(0274) 513949", "fax": "(0274) 552883"},
-    "FDK": {"dekan_code": "DD", "tu_code": "TD", "website": "http://dakwah.uin-suka.ac.id", "telp": "(0274) 515856", "fax": "(0274) 552230"},
-    "FSH": {"dekan_code": "DS", "tu_code": "TS", "website": "http://syariah.uin-suka.ac.id", "telp": "(0274) 512840", "fax": "(0274) 545614"},
-    "FITK": {"dekan_code": "DT", "tu_code": "TT", "website": "http://tarbiyah.uin-suka.ac.id", "telp": "(0274) 513056", "fax": "(0274) 586117"},
-    "FUPI": {"dekan_code": "DU", "tu_code": "TU", "website": "http://ushuluddin.uin-suka.ac.id", "telp": "(0274) 512156", "fax": "(0274) 512156"},
-    "FST": {"dekan_code": "DST", "tu_code": "TST", "website": "http://saintek.uin-suka.ac.id", "telp": "(0274) 589621", "fax": "(0274) 586117"},
-    "FISHUM": {"dekan_code": "DSH", "tu_code": "TSH", "website": "http://isoshum.uin-suka.ac.id", "telp": "(0274) 585300", "fax": "(0274) 585300"},
-    "FEBI": {"dekan_code": "DF", "tu_code": "TF", "website": "http://febi.uin-suka.ac.id", "telp": "(0274) 550821", "fax": "(0274) 550821"},
+    "FADIB": {"dekan_code": "DA", "tu_code": "TA", "website": "https://adab.uin-suka.ac.id", "telp": "(0274) 519734", "fax": "(0274) 552883", "email": "adab@uin-suka.ac.id"},
+    "FDK": {"dekan_code": "DD", "tu_code": "TD", "website": "https://dakwah.uin-suka.ac.id", "telp": "(0274) 515856", "fax": "(0274) 552230", "email": "fd@uin-suka.ac.id"},
+    "FSH": {"dekan_code": "DS", "tu_code": "TS", "website": "https://syariah.uin-suka.ac.id", "telp": "(0274) 512840", "fax": "(0274) 545614", "email": "syariah@uin-suka.ac.id"},
+    "FITK": {"dekan_code": "DT", "tu_code": "TT", "website": "https://tarbiyah.uin-suka.ac.id", "telp": "(0274) 513056", "fax": "(0274) 586117", "email": "ftk@uin-suka.ac.id"},
+    "FUPI": {"dekan_code": "DU", "tu_code": "TU", "website": "https://ushuluddin.uin-suka.ac.id", "telp": "(0274) 512156", "fax": "(0274) 586117", "email": "ushuluddin@uin-suka.ac.id"},
+    "FST": {"dekan_code": "DST", "tu_code": "TST", "website": "https://saintek.uin-suka.ac.id", "telp": "(0274) 519739", "fax": "(0274) 586117", "email": "fst@uin-suka.ac.id"},
+    "FISHUM": {"dekan_code": "DSH", "tu_code": "TSH", "website": "https://isoshum.uin-suka.ac.id", "telp": "(0274) 519571", "fax": "(0274) 585300", "email": "fishum@uin-suka.ac.id"},
+    "FEBI": {"dekan_code": "DF", "tu_code": "TF", "website": "https://febi.uin-suka.ac.id", "telp": "(0274) 550821", "fax": "(0274) 550821", "email": "febi@uin-suka.ac.id"},
+    "FKIK": {"dekan_code": "DK", "tu_code": "TK", "website": "https://kedokteran.uin-suka.ac.id", "telp": "(0274) 512474", "fax": "(0274) 586117", "email": "kedokteran@uin-suka.ac.id"},
+    "PPS": {"dekan_code": "PPS", "tu_code": "TPPS", "website": "https://pps.uin-suka.ac.id", "telp": "(0274) 519709", "fax": "(0274) 557978", "email": "pps@uin-suka.ac.id"},
+    "REKTORAT": {"dekan_code": "R", "tu_code": "BU", "website": "https://uin-suka.ac.id", "telp": "(0274) 512474", "fax": "(0274) 586117", "email": "humas@uin-suka.ac.id"},
 }
+
+
+def load_master_csv(filename: str) -> list[dict]:
+    """Muat file CSV master data resmi dari accounts/data/."""
+    fp = DATA_DIR / filename
+    if not fp.exists():
+        return []
+    with fp.open("r", encoding="utf-8-sig", newline="") as f:
+        return [dict(row) for row in csv.DictReader(f)]
+
+
+def get_faculty_display_name(fak_id: str, fak_nama: str) -> str:
+    if fak_id in NON_FAKULTAS_PREFIX_IDS:
+        return fak_nama
+    if fak_nama.lower().startswith("fakultas "):
+        return fak_nama
+    return f"Fakultas {fak_nama}"
 
 
 def get_faculty_meta(fakultas_id_or_name: str) -> dict:
@@ -115,6 +164,12 @@ def get_faculty_meta(fakultas_id_or_name: str) -> dict:
         return FACULTY_META["FISHUM"]
     if "ekonomi" in low or "bisnis" in low:
         return FACULTY_META["FEBI"]
+    if "kedokteran" in low or "kesehatan" in low:
+        return FACULTY_META["FKIK"]
+    if "pascasarjana" in low:
+        return FACULTY_META["PPS"]
+    if "rektorat" in low:
+        return FACULTY_META["REKTORAT"]
     return FACULTY_META["FST"]
 
 
@@ -212,6 +267,8 @@ DEKAN_FST_NIP = "196607312000032001"
 DEKAN_FST_NAME = "Prof. Dr. Dra. Hj. Khurul Wardati, M.Si."
 KABAG_TU_FST_NIP = "197205132000031002"
 KABAG_TU_FST_NAME = "Miftahur Rofi', S.Ag., M.Ag."
+KAPRODI_IF_NIP = "197903312005011004"
+PA_FARIS_NIP = "197102092005011003"
 JOEL_NIP = DEKAN_FST_NIP
 FARIS_NIM = "23106050031"
 

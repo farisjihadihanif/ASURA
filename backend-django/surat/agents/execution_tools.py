@@ -254,10 +254,12 @@ class SuratExecutionTools:
         else:
             signer_jabatan = ""
 
-        if requester_role == "STUDENT" and not all((signer_nama, signer_nip, signer_jabatan)):
+        if requester_role == "STUDENT" and not all((signer_nama, signer_jabatan)):
             raise ValueError(
                 "Penandatangan resmi belum dikonfigurasi untuk fakultas mahasiswa."
             )
+        if not signer_nip:
+            signer_nip = "-"
 
         payload = dict(surat_request.payload_data) if isinstance(surat_request.payload_data, dict) else {}
         kota_surat = payload.get("kota_surat") or os.environ.get("UNIVERSITY_CITY", "Yogyakarta")
