@@ -25,6 +25,7 @@ from .views_extra import (
     SuratMarkPrintedAPIView,
     SuratDeliverEmailAPIView,
     SuratUploadSignatureAPIView,
+    SuratSignatureModeAPIView,
 )
 urlpatterns = [
     path('types/', SuratTypeListAPIView.as_view(), name='surat-type-list'),
@@ -36,6 +37,7 @@ urlpatterns = [
     path('requests/<int:pk>/mark-printed/', SuratMarkPrintedAPIView.as_view(), name='surat-mark-printed'),
     path('requests/<int:pk>/deliver-email/', SuratDeliverEmailAPIView.as_view(), name='surat-deliver-email'),
     path('requests/<int:pk>/upload-signature/', SuratUploadSignatureAPIView.as_view(), name='surat-upload-signature'),
+    path('requests/<int:pk>/signature-mode/', SuratSignatureModeAPIView.as_view(), name='surat-signature-mode'),
     path('approval/<int:approval_id>/action/', LecturerApprovalActionAPIView.as_view(), name='surat-approval-action'),
     path('ai-drafts/', LecturerAiDraftListAPIView.as_view(), name='lecturer-ai-draft-list'),
     path('ai-drafts/<int:pk>/feedback/', LecturerAiDraftFeedbackAPIView.as_view(), name='lecturer-ai-draft-feedback'),

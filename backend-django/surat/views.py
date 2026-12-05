@@ -783,7 +783,7 @@ class ChatSessionMessageAPIView(APIView):
             for c in candidate_intents:
                 try:
                     surat_type_obj = SuratType.objects.get(kode_surat=c)
-                    lbl = f"{surat_type_obj.nama_surat} ({c})"
+                    lbl = surat_type_obj.nama_surat
                 except Exception:
                     lbl = c
                 action_options.append({"label": lbl, "value": c})
@@ -920,7 +920,7 @@ class ChatSessionMessageAPIView(APIView):
             for c in candidate_intents:
                 try:
                     surat_type_obj = SuratType.objects.get(kode_surat=c)
-                    lbl = f"{surat_type_obj.nama_surat} ({c})"
+                    lbl = surat_type_obj.nama_surat
                 except Exception:
                     lbl = c
                 action_options.append({"label": lbl, "value": c})

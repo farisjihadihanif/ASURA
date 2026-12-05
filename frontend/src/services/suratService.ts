@@ -121,6 +121,13 @@ export const suratService = {
     const res = await api.post(`/api/surat/requests/${requestId}/mark-printed/`, {});
     return res.data;
   },
+  async updateSignatureMode(requestId: number, signatureMode: 'barcode' | 'wet') {
+    const res = await api.post<{ status: string; signature_mode: 'barcode' | 'wet'; message: string }>(
+      `/api/surat/requests/${requestId}/signature-mode/`,
+      { signature_mode: signatureMode },
+    );
+    return res.data;
+  },
   async getNotifications(): Promise<NotificationItem[]> {
     const res = await api.get<NotificationItem[]>('/api/surat/notifications/');
     return Array.isArray(res.data) ? res.data : [];

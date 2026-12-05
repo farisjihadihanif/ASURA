@@ -344,7 +344,7 @@ def handle_incoming_chat_with_redis(
             for c in cand_kodes:
                 try:
                     st = SuratType.objects.get(kode_surat=c)
-                    candidate_labels.append(f"{st.nama_surat} ({c})")
+                    candidate_labels.append(st.nama_surat)
                 except Exception:
                     candidate_labels.append(c)
 
@@ -501,7 +501,7 @@ def handle_intent_clarification_choice(
         for c in candidate_intents:
             try:
                 st = SuratType.objects.get(kode_surat=c)
-                candidate_labels.append(f"{st.nama_surat} ({c})")
+                candidate_labels.append(st.nama_surat)
             except Exception:
                 candidate_labels.append(c)
         doc_summary = session_data.get("staged_document_summary")

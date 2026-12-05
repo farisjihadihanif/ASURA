@@ -184,6 +184,7 @@ class SuratRequestDetailSerializer(serializers.ModelSerializer):
     prodi_mahasiswa = serializers.SerializerMethodField()
     fakultas_mahasiswa = serializers.SerializerMethodField()
     requester_role = serializers.SerializerMethodField()
+    signature_mode = serializers.SerializerMethodField()
 
     attachments = SuratAttachmentSerializer(many=True, read_only=True)
     approvals = SuratApprovalSerializer(many=True, read_only=True)
@@ -205,6 +206,11 @@ class SuratRequestDetailSerializer(serializers.ModelSerializer):
     def get_requester_role(self, obj):
         return obj.requester_role
 
+    def get_signature_mode(self, obj):
+        from .services.pdf_generator_safe import normalize_signature_mode
+        pdata = obj.payload_data if isinstance(obj.payload_data, dict) else {}
+        return normalize_signature_mode(pdata.get("_signature_mode"))
+
     class Meta:
         model = SuratRequest
         fields = [
@@ -225,6 +231,7 @@ class SuratRequestDetailSerializer(serializers.ModelSerializer):
             'chosen_destination',
             'target_destination_address',
             'payload_data',
+            'signature_mode',
             'user_prompt_context',
             'ai_original_draft',
             'final_approved_content',

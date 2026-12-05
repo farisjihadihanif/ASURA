@@ -94,6 +94,7 @@ export interface SuratRequestDetail {
   nomor_surat_resmi: string | null;
   status: SuratStatusCode;
   payload_data: Record<string, unknown>;
+  signature_mode?: "barcode" | "wet";
   user_prompt_context: string;
   ai_original_draft: string | null;
   final_approved_content: string | null;

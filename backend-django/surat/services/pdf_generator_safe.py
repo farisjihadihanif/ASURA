@@ -14,6 +14,13 @@ from .signature_storage import (
 from .custom_letter_ai import generate_custom_letter_body, _strip_redundant_header_footer
 
 
+def normalize_signature_mode(raw: Any) -> str:
+    val = str(raw or "").strip().lower()
+    if val in ("wet", "basah", "ttd_basah", "manual"):
+        return "wet"
+    return "barcode"
+
+
 def _get_uin_logo_src() -> str:
     logo_path = os.path.join(settings.BASE_DIR, "templates", "assets", "logo-uin-suka.jpg")
     if os.path.exists(logo_path):
@@ -327,11 +334,21 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
 
         is_an_dekan = "dekan" not in jabatan_pejabat.lower()
         an_line = "a.n. Dekan<br/>" if is_an_dekan else ""
-        tte_center = sig_block_html or (
-            f"<div style='margin: 6px 0 6px 0; padding: 4px 8px; border: 1px solid #1f2937; "
-            f"display: inline-block; font-size: 8pt; font-weight: bold; letter-spacing: 0.08em; color: #111827;'>"
-            f"SIGNED · Valid ID: {valid_id}</div>"
+        signature_mode = normalize_signature_mode(
+            context_data.get("signature_mode") or payload.get("_signature_mode")
         )
+        if signature_mode == "wet":
+            right_sig_center = sig_block_html or "<div style='height: 68px; line-height: 68px;'>&nbsp;</div>"
+            footer_verify_line = ""
+        else:
+            right_sig_center = (
+                f"<div style='margin: 6px 0 6px 0;'>{qr_img_html}"
+                f"<div style='font-family: Courier, monospace; font-size: 7.5pt; color: #333333; margin-top: 2px;'>{valid_id}</div>"
+                f"</div>"
+            )
+            footer_verify_line = (
+                "<br/><i>Untuk membuktikan keaslian surat, silakan pindai QR-Code yang tertera dalam surat.</i>"
+            )
 
         html_doc = f"""<!DOCTYPE html>
 <html>
@@ -356,14 +373,11 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
   {body_section}
   <table style="width: 100%; border-collapse: collapse; margin-top: 8px;">
     <tr>
-      <td style="width: 50%; vertical-align: bottom; font-size: 8pt; color: #333333;">
-        {qr_img_html}<br/>
-        <span style="font-family: Courier, monospace; font-size: 8pt;">{valid_id}</span>
-      </td>
+      <td style="width: 50%; vertical-align: bottom; font-size: 8pt; color: #333333;"></td>
       <td style="width: 50%; vertical-align: top; text-align: left; font-size: 11pt; line-height: 1.4;">
         {kota_surat}, {tanggal_surat}<br/>
         {an_line}{jabatan_pejabat},<br/>
-        {tte_center}<br/>
+        {right_sig_center}
         <b><u>{nama_pejabat}</u></b><br/>
         NIP. {nip_pejabat}
       </td>
@@ -373,8 +387,7 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
     <table style="width: 100%; border-collapse: collapse;">
       <tr>
         <td style="text-align: left;">
-          Diterbitkan melalui Sistem Informasi Surat UIN Sunan Kalijaga Yogyakarta (ASURA)<br/>
-          <i>Untuk membuktikan keaslian surat, silakan pindai QR-Code yang tertera dalam surat.</i>
+          Diterbitkan melalui Sistem Informasi Surat UIN Sunan Kalijaga Yogyakarta (ASURA){footer_verify_line}
         </td>
         <td style="text-align: right; vertical-align: top; width: 40px;">1/1</td>
       </tr>

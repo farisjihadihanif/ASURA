@@ -154,6 +154,11 @@ function renderActionBar(options = [], force = false) {
   const reqReady =
     state.latestRequest &&
     (reqIsCustom || ['APPROVED', 'SENT', 'PRINTED'].includes(state.latestRequest.status));
+  const rawSigMode =
+    state.latestRequest?.signature_mode ||
+    state.latestRequest?.payload_data?._signature_mode ||
+    'barcode';
+  const sigMode = rawSigMode === 'wet' ? 'wet' : 'barcode';
   const actionSig = JSON.stringify({
     options,
     canSubmit: canSubmitNow(),
@@ -161,6 +166,7 @@ function renderActionBar(options = [], force = false) {
     reqId: state.latestRequest?.id || null,
     reqStatus: state.latestRequest?.status || null,
     reqIsCustom,
+    sigMode,
     showEmailBox: state.showEmailBox,
     isPrinting: state.isPrinting,
   });
@@ -202,6 +208,18 @@ function renderActionBar(options = [], force = false) {
       sigBtn.textContent = 'Upload TTD Saya';
       sigBtn.onclick = () => void uploadCustomSignatureDesktop(state.latestRequest.id);
       row.appendChild(sigBtn);
+    } else {
+      [
+        { mode: 'barcode', label: 'Barcode (QR)' },
+        { mode: 'wet', label: 'TTD Basah' },
+      ].forEach(({ mode, label }) => {
+        const modeBtn = document.createElement('button');
+        modeBtn.type = 'button';
+        modeBtn.className = sigMode === mode ? 'chip-btn dark-chip' : 'chip-btn';
+        modeBtn.textContent = label;
+        modeBtn.onclick = () => void updateSignatureModeDesktop(state.latestRequest.id, mode);
+        row.appendChild(modeBtn);
+      });
     }
     const emailBtn = document.createElement('button');
     emailBtn.type = 'button';
@@ -459,6 +477,27 @@ async function createAndIssueSurat() {
     await refreshThreadState(true);
   } catch (err) {
     showPopupModal(cleanIpcError(err, "Gagal memproses surat."), { title: "Gagal Memproses Surat", type: "error" });
+  }
+}
+async function updateSignatureModeDesktop(requestId, nextMode) {
+  const currentMode =
+    state.latestRequest?.signature_mode ||
+    state.latestRequest?.payload_data?._signature_mode ||
+    'barcode';
+  if (currentMode === nextMode) return;
+  try {
+    const res = await window.asuraAPI.api.call({
+      method: 'POST',
+      endpoint: `/api/surat/requests/${requestId}/signature-mode/`,
+      body: { signature_mode: nextMode },
+    });
+    await refreshThreadState(true);
+    appendBubble(res?.message || 'Mode tanda tangan diperbarui.');
+  } catch (err) {
+    showPopupModal(cleanIpcError(err, 'Gagal mengubah mode tanda tangan.'), {
+      title: 'Mode Tanda Tangan Gagal',
+      type: 'error',
+    });
   }
 }
 async function sendEmailInline(requestId, targetEmail) {

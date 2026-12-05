@@ -2,6 +2,25 @@ import os
 import re
 from typing import List, Dict, Any
 from django.conf import settings
+def strip_internal_surat_codes(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = re.sub(
+        r"\s*\(\s*`?(?:SK|SI|SR|CUSTOM)-[A-Z0-9-]+`?\s*\)",
+        "",
+        str(text),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\s*`(?:SK|SI|SR|CUSTOM)-[A-Z0-9-]+`",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned_lines = [re.sub(r"[ \t]{2,}", " ", ln).rstrip() for ln in cleaned.splitlines()]
+    return "\n".join(cleaned_lines).strip()
+
+
 def strip_emojis(text: str) -> str:
     if not text:
         return ""
@@ -40,7 +59,7 @@ def get_catalog_summary_lines() -> List[str]:
     for st in SuratType.objects.filter(kode_surat__in=CATALOG_CODES).order_by("kategori", "nama_surat"):
         if str(st.kode_surat or "").upper().startswith("CUSTOM"):
             continue
-        lines.append(f"- {st.nama_surat} ({st.kode_surat})")
+        lines.append(f"- {st.nama_surat}")
     lines.append("- Di luar katalog kampus: Surat Umum (ASURA Created) — tidak ada katalog tetap, bebas buat surat apa saja sesuai kebutuhan lewat chat.")
     return lines
 def generate_conversational_reply(
@@ -50,7 +69,7 @@ def generate_conversational_reply(
     can_access_campus: bool = True,
 ) -> str:
     catalog_lines = get_catalog_summary_lines()
-    catalog_text = "\n".join(catalog_lines) if catalog_lines else "- Surat Keterangan Masih Kuliah (SK-MK)"
+    catalog_text = "\n".join(catalog_lines) if catalog_lines else "- Surat Keterangan Masih Kuliah"
     api_key = (
         getattr(settings, "GEMINI_API_KEY", None)
         or os.environ.get("GEMINI_API_KEY")
@@ -83,7 +102,8 @@ def generate_conversational_reply(
             "ATURAN GAYA BAHASA:\n"
             "1. Jawab langsung ke inti pertanyaan secara ringkas dan jelas, tanpa kalimat pembuka klise AI.\n"
             "2. DILARANG menggunakan emoji atau emotikon.\n"
-            "3. Jelaskan dengan jujur jenis surat non-kampus/custom apa saja yang bisa langsung dibuat sekarang, dan sebutkan singkat bahwa surat resmi kampus memerlukan akun mahasiswa UIN terverifikasi."
+            "3. DILARANG menampilkan kode internal surat dalam tanda kurung atau singkatan kode sistem (seperti SK-MK, SI-MAG, SI-PKL, CUSTOM-UMUM) kepada pengguna; selalu sebutkan nama surat lengkapnya saja.\n"
+            "4. Jelaskan dengan jujur jenis surat non-kampus/custom apa saja yang bisa langsung dibuat sekarang, dan sebutkan singkat bahwa surat resmi kampus memerlukan akun mahasiswa UIN terverifikasi."
         )
     else:
         system_instruction = (
@@ -98,7 +118,8 @@ def generate_conversational_reply(
             "ATURAN GAYA BAHASA:\n"
             "1. Jawab langsung ke inti pertanyaan mahasiswa secara natural, tanpa kalimat pembuka klise AI.\n"
             "2. DILARANG menggunakan emoji atau emotikon.\n"
-            "3. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan."
+            "3. DILARANG menampilkan kode internal surat dalam tanda kurung atau singkatan kode sistem (seperti SK-MK, SI-MAG, SI-PKL, CUSTOM-UMUM) kepada pengguna; selalu sebutkan nama surat lengkapnya saja.\n"
+            "4. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan."
         )
     msg_clean = (user_message or "").strip() or "Halo"
     prompt = (
@@ -124,28 +145,32 @@ def generate_conversational_reply(
                     "gemini-1.5-flash",
                 ],
             )
-            out_text = strip_emojis(getattr(resp, "text", "") or "")
+            out_text = strip_internal_surat_codes(strip_emojis(getattr(resp, "text", "") or ""))
             if out_text:
                 return out_text
     except Exception:
         pass
     if not can_access_campus:
-        return strip_emojis(
-            "Dengan akun umum/non-kampus ini, saya bisa membantu membuatkan **Surat Umum (ASURA Created)** "
-            "sesuai kebutuhan kamu, seperti:\n"
-            "- Surat izin sakit atau izin tidak mengikuti kegiatan\n"
-            "- Surat permohonan pribadi / umum\n"
-            "- Surat pernyataan atau surat keterangan mandiri\n\n"
-            "Untuk mengajukan surat resmi kampus (seperti SK-MK, Izin Magang, atau Rekomendasi Beasiswa), "
-            "silakan login menggunakan akun mahasiswa UIN terverifikasi (`@student.uin-suka.ac.id`).\n\n"
-            "Silakan ceritakan surat pribadi atau umum yang ingin kamu buat sekarang."
+        return strip_internal_surat_codes(
+            strip_emojis(
+                "Dengan akun umum/non-kampus ini, saya bisa membantu membuatkan **Surat Umum (ASURA Created)** "
+                "sesuai kebutuhan kamu, seperti:\n"
+                "- Surat izin sakit atau izin tidak mengikuti kegiatan\n"
+                "- Surat permohonan pribadi / umum\n"
+                "- Surat pernyataan atau surat keterangan mandiri\n\n"
+                "Untuk mengajukan surat resmi kampus (seperti Surat Keterangan Masih Kuliah, Surat Permohonan Izin Magang, atau Surat Permohonan Rekomendasi Penelitian), "
+                "silakan login menggunakan akun mahasiswa UIN terverifikasi (`@student.uin-suka.ac.id`).\n\n"
+                "Silakan ceritakan surat pribadi atau umum yang ingin kamu buat sekarang."
+            )
         )
-    return strip_emojis(
-        "Saya bisa membantu membuatkan surat resmi kampus berikut:\n\n"
-        f"{catalog_text}\n\n"
-        "Selain daftar di atas, saya juga bisa membuatkan **Surat Umum (ASURA Created)** sesuai kebutuhan spesifik kamu "
-        "(seperti surat izin kegiatan, surat pernyataan, dispensasi, atau surat pengantar khusus).\n\n"
-        "Sebutkan jenis surat dan keperluannya, nanti langsung saya buatkan drafnya."
+    return strip_internal_surat_codes(
+        strip_emojis(
+            "Saya bisa membantu membuatkan surat resmi kampus berikut:\n\n"
+            f"{catalog_text}\n\n"
+            "Selain daftar di atas, saya juga bisa membuatkan **Surat Umum (ASURA Created)** sesuai kebutuhan spesifik kamu "
+            "(seperti surat izin kegiatan, surat pernyataan, dispensasi, atau surat pengantar khusus).\n\n"
+            "Sebutkan jenis surat dan keperluannya, nanti langsung saya buatkan drafnya."
+        )
     )
 
 def upgrade_static_assistant_reply(
@@ -162,7 +187,7 @@ def upgrade_static_assistant_reply(
         or "Silakan deskripsikan jenis surat yang ingin Anda buat" in txt
     )
     if not is_generic_stub:
-        return strip_emojis(txt)
+        return strip_internal_surat_codes(strip_emojis(txt))
     hist = []
     if thread is not None:
         try:
