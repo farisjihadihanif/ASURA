@@ -247,12 +247,14 @@ export default function AdminDashboardPage() {
       matchesSearch(query, r.requester_name, r.requester_id, r.nama_surat, r.kode_surat, r.nomor_surat, r.status, r.lifecycle_status, formatDate(r.created_at)),
   );
 
-  const dummyCount = registrations.filter((i) => !i.can_login && i.role !== "ADMIN").length;
+  const isDummySeedAccount = (i: AdminRegistrationItem) =>
+    i.account_origin === "SEED_IMPORT" && !i.can_login && i.role !== "ADMIN";
+  const dummyCount = registrations.filter(isDummySeedAccount).length;
   const loginReadyCount = registrations.filter((i) => i.can_login).length;
   const adminCount = registrations.filter((i) => i.role === "ADMIN").length;
   const visibleRegistrations = registrations.filter((i) => {
     if (accountQuickFilter === "LOGIN_READY" && !i.can_login) return false;
-    if (accountQuickFilter === "DUMMY_NO_EMAIL" && (i.can_login || i.role === "ADMIN")) return false;
+    if (accountQuickFilter === "DUMMY_NO_EMAIL" && !isDummySeedAccount(i)) return false;
     if (accountQuickFilter === "ADMINS" && i.role !== "ADMIN") return false;
     return (
       matchesOrigin(originFilter, i.account_origin) &&
@@ -746,7 +748,7 @@ export default function AdminDashboardPage() {
                                   <td className={TD_CLS}>
                                     <div className="flex flex-col items-start gap-1">
                                       <RoleBadge role={item.role} />
-                                      <span className={`admin-login-flag ${item.can_login ? "is-ready" : "is-dummy"}`}>{item.can_login ? "Bisa login" : "Belum ada email"}</span>
+                                      <span className={`admin-login-flag ${item.can_login ? "is-ready" : "is-dummy"}`}>{item.can_login ? "Bisa login" : (item.role === "LECTURER" && item.account_origin !== "SEED_IMPORT" ? "Direktori UIN" : "Belum ada email")}</span>
                                     </div>
                                   </td>
                                   <td className={TD_CLS}>

@@ -720,7 +720,6 @@ class AdminSeedCleanupAPIView(AdminAPIView):
             account_origin=User.AccountOrigin.SEED_IMPORT,
             email="",
             google_sub__isnull=True,
-            password__startswith="!",
         ).exclude(role="ADMIN").exclude(pk=request.user.pk)
 
         if scope == "students_only":
