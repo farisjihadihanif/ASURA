@@ -91,36 +91,29 @@ def generate_conversational_reply(
         f"Pesan mahasiswa: {msg_clean}\n\n"
         "Jawab langsung dan membantu:"
     )
-    if api_key:
-        candidate_models = [
-            getattr(settings, "GEMINI_MODEL_NAME", None),
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-1.5-flash",
-        ]
-        seen = set()
-        models_to_try = [m for m in candidate_models if m and not (m in seen or seen.add(m))]
-        try:
-            from google import genai
-            from google.genai import types
-            client = genai.Client(api_key=api_key)
-            for model_name in models_to_try:
-                try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_instruction,
-                            temperature=0.4,
-                        ),
-                    )
-                    out_text = strip_emojis(getattr(resp, "text", "") or "")
-                    if out_text:
-                        return out_text
-                except Exception:
-                    continue
-        except Exception:
-            pass
+    try:
+        from .llm_client import generate_llm_response, has_any_llm_api_key
+
+        if has_any_llm_api_key(gemini_api_key_override=api_key or None):
+            resp = generate_llm_response(
+                system_instruction=system_instruction,
+                prompt=prompt,
+                temperature=0.4,
+                timeout=20.0,
+                want_json=False,
+                gemini_api_key_override=api_key or None,
+                gemini_models=[
+                    getattr(settings, "GEMINI_MODEL_NAME", None),
+                    "gemini-2.5-flash",
+                    "gemini-2.0-flash",
+                    "gemini-1.5-flash",
+                ],
+            )
+            out_text = strip_emojis(getattr(resp, "text", "") or "")
+            if out_text:
+                return out_text
+    except Exception:
+        pass
     return strip_emojis(
         "Saya bisa membantu membuatkan surat resmi kampus berikut:\n\n"
         f"{catalog_text}\n\n"

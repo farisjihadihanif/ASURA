@@ -247,8 +247,17 @@ def _load_live_env_var(key: str, default: str = "") -> str:
                 pass
     return os.environ.get(key, default).strip()
 
+AI_PROVIDER = _load_live_env_var('AI_PROVIDER', 'auto').lower()
+GROQ_API_KEY = _load_live_env_var('GROQ_API_KEY', '')
+GROQ_MODEL_NAME = _load_live_env_var('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile')
+OPENROUTER_API_KEY = _load_live_env_var('OPENROUTER_API_KEY', '')
+OPENROUTER_MODEL_NAME = _load_live_env_var('OPENROUTER_MODEL_NAME', 'meta-llama/llama-3.3-70b-instruct:free')
+OPENROUTER_BASE_URL = _load_live_env_var('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1')
+OPENAI_API_KEY = _load_live_env_var('OPENAI_API_KEY', '')
+OPENAI_BASE_URL = _load_live_env_var('OPENAI_BASE_URL', 'https://api.openai.com/v1')
+OPENAI_MODEL_NAME = _load_live_env_var('OPENAI_MODEL_NAME', 'gpt-4o-mini')
 GEMINI_API_KEY = _load_live_env_var('GEMINI_API_KEY') or _load_live_env_var('GOOGLE_API_KEY', '')
-GEMINI_MODEL_NAME = _load_live_env_var('GEMINI_MODEL_NAME', 'gemini-3.5-flash-lite')
+GEMINI_MODEL_NAME = _load_live_env_var('GEMINI_MODEL_NAME', 'gemini-2.5-flash-lite')
 AGENT_CRITIQUE_MIN_SCORE = int(_load_live_env_var('AGENT_CRITIQUE_MIN_SCORE', '8'))
 AGENT_MAX_REVISIONS = int(_load_live_env_var('AGENT_MAX_REVISIONS', '1'))
 AGENT_TIMEOUT_SECONDS = float(_load_live_env_var('AGENT_TIMEOUT_SECONDS', '30.0'))

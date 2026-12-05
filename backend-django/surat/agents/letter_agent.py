@@ -609,10 +609,47 @@ class SuratDraftingAgent:
     ) -> Any:
         """
         Memanggil LLM dengan Structured Outputs (mendukung teks & dokumen Multimodal),
-        menangani retry fallback model, dan memvalidasi Pydantic.
+        menangani multi-provider (Groq / OpenRouter / OpenAI / Gemini), retry fallback model,
+        dan memvalidasi Pydantic.
         """
-        client = self._get_or_create_client()
         json_schema = self._build_gemini_compatible_json_schema(response_schema)
+
+        if self._client is None:
+            try:
+                from surat.services.llm_client import (
+                    generate_llm_response,
+                    get_configured_providers,
+                )
+
+                configured_providers = get_configured_providers(
+                    gemini_api_key_override=self.api_key if self.api_key else None
+                )
+                if configured_providers and (
+                    configured_providers[0] != "gemini" or len(configured_providers) > 1
+                ):
+                    try:
+                        gemini_candidates = [self.model_name] + [
+                            m for m in self.FALLBACK_MODELS if m != self.model_name
+                        ]
+                        response = generate_llm_response(
+                            system_instruction=system_prompt,
+                            prompt=user_prompt,
+                            temperature=0.2,
+                            timeout=self.timeout_seconds,
+                            want_json=True,
+                            json_schema=json_schema,
+                            response_schema=response_schema,
+                            attachments=attachments,
+                            gemini_api_key_override=self.api_key if self.api_key else None,
+                            gemini_models=gemini_candidates,
+                        )
+                        return self._parse_and_validate_response(response, response_schema)
+                    except Exception as mp_exc:
+                        self._handle_api_exception(mp_exc)
+            except ImportError:
+                pass
+
+        client = self._get_or_create_client()
         contents_payload = self._build_multimodal_contents(user_prompt, attachments=attachments)
 
         config: Any
@@ -1257,7 +1294,14 @@ class SuratDraftingAgent:
 
         extracted: Dict[str, Any] = {}
         llm_invoked_successfully = False
-        if self.api_key or self._client is not None:
+        _has_provider = bool(self.api_key or self._client is not None)
+        if not _has_provider:
+            try:
+                from surat.services.llm_client import has_any_llm_api_key
+                _has_provider = has_any_llm_api_key()
+            except ImportError:
+                _has_provider = False
+        if _has_provider:
             try:
                 from datetime import date as dt_date
                 from django.utils import timezone

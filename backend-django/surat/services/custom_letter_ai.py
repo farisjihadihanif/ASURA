@@ -160,37 +160,30 @@ def generate_custom_letter_body(
             f"Konteks chat:\n{hist_text}\n\n"
             "Tulis isi badan surat non-formal yang rapi dan menyentuh/sesuai konteks:"
         )
-    if api_key:
-        candidate_models = [
-            getattr(settings, "GEMINI_MODEL_NAME", None),
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-1.5-flash",
-        ]
-        seen = set()
-        models_to_try = [m for m in candidate_models if m and not (m in seen or seen.add(m))]
-        try:
-            from google import genai
-            from google.genai import types
-            client = genai.Client(api_key=api_key)
-            for model_name in models_to_try:
-                try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_instruction,
-                            temperature=0.5,
-                        ),
-                    )
-                    raw_out = (getattr(resp, "text", "") or "").strip()
-                    if raw_out and "fakultas teknik" not in raw_out.lower() and "mahasiswa bersangkutan" not in raw_out.lower():
-                        cleaned = re.sub(r"\*\*(.*?)\*\*", r"\1", raw_out).replace("`", "")
-                        return _strip_redundant_header_footer(cleaned)
-                except Exception:
-                    continue
-        except Exception:
-            pass
+    try:
+        from .llm_client import generate_llm_response, has_any_llm_api_key
+
+        if has_any_llm_api_key(gemini_api_key_override=api_key or None):
+            resp = generate_llm_response(
+                system_instruction=system_instruction,
+                prompt=prompt,
+                temperature=0.5,
+                timeout=25.0,
+                want_json=False,
+                gemini_api_key_override=api_key or None,
+                gemini_models=[
+                    getattr(settings, "GEMINI_MODEL_NAME", None),
+                    "gemini-2.5-flash",
+                    "gemini-2.0-flash",
+                    "gemini-1.5-flash",
+                ],
+            )
+            raw_out = (getattr(resp, "text", "") or "").strip()
+            if raw_out and "fakultas teknik" not in raw_out.lower() and "mahasiswa bersangkutan" not in raw_out.lower():
+                cleaned = re.sub(r"\*\*(.*?)\*\*", r"\1", raw_out).replace("`", "")
+                return _strip_redundant_header_footer(cleaned)
+    except Exception:
+        pass
     # Fallback terstruktur & rapi jika API Gemini sedang sibuk
     if is_sakit:
         mk_line = f" pada mata kuliah/kegiatan {kegiatan}" if kegiatan else " pada kegiatan perkuliahan"

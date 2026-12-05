@@ -35,35 +35,30 @@ def _api_key() -> str:
 
 def _gemini_json(system_instruction: str, prompt: str) -> Optional[dict]:
     key = _api_key()
-    if not key:
-        return None
     try:
-        from google import genai
-        from google.genai import types
+        from .llm_client import generate_llm_response, has_any_llm_api_key, strip_json_fences
 
-        client = genai.Client(api_key=key)
-        models = [getattr(settings, "GEMINI_MODEL_NAME", None), "gemini-2.5-flash", "gemini-2.0-flash"]
-        seen = set()
-        for name in [m for m in models if m and not (m in seen or seen.add(m))]:
-            try:
-                resp = client.models.generate_content(
-                    model=name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        temperature=0.3,
-                        response_mime_type="application/json",
-                    ),
-                )
-                raw = (getattr(resp, "text", "") or "").strip()
-                raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
-                data = json.loads(raw)
-                if isinstance(data, dict):
-                    return data
-            except Exception:
-                continue
+        if not has_any_llm_api_key(gemini_api_key_override=key or None):
+            return None
+        resp = generate_llm_response(
+            system_instruction=system_instruction,
+            prompt=prompt,
+            temperature=0.3,
+            timeout=20.0,
+            want_json=True,
+            gemini_api_key_override=key or None,
+            gemini_models=[
+                getattr(settings, "GEMINI_MODEL_NAME", None),
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+            ],
+        )
+        raw = strip_json_fences(getattr(resp, "text", "") or "")
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return data
     except Exception:
-        logger.exception("Gemini revisi gagal")
+        logger.exception("LLM revisi gagal")
     return None
 
 

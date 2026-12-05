@@ -4,8 +4,6 @@ from enum import Enum
 from typing import List, Optional, Dict, Any
 from django.conf import settings
 from pydantic import BaseModel, Field
-from google import genai
-from google.genai import types
 from .campus_catalog import ensure_campus_surat_types
 from .detect_intent import detect_intent_dynamically
 logger = logging.getLogger(__name__)
@@ -61,14 +59,15 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
                 category=IntentCategoryEnum.OFFICIAL_LETTER,
                 kode_surat=fast_kode,
             )
+    from .llm_client import generate_llm_response, has_any_llm_api_key
+
     api_key = getattr(settings, "GEMINI_API_KEY", None) or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
-    if not api_key:
+    if not has_any_llm_api_key(gemini_api_key_override=str(api_key).strip() or None):
         return _fallback_local_route(cleaned_msg)
     from surat.models import SuratType
     surat_types = list(SuratType.objects.all())
     catalog_text = "\n".join(f"- {s.kode_surat}: {s.nama_surat}" for s in surat_types)
     try:
-        client = genai.Client(api_key=str(api_key).strip())
         model_name = getattr(settings, "GEMINI_MODEL_NAME", "gemini-2.5-flash")
         prompt = f"""Klasifikasikan permintaan surat mahasiswa berikut ke salah satu kode katalog yang tersedia.
 Jika mahasiswa meminta jenis surat di luar daftar spesifik, gunakan kode "CUSTOM-UMUM" dan isi key "judul_surat" dengan nama surat yang diminta.
@@ -77,14 +76,17 @@ Katalog Surat:
 Pesan Mahasiswa:
 "{cleaned_msg}"
 """
-        resp = client.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=IntentRouterOutput,
-                temperature=0.1,
-            ),
+        resp = generate_llm_response(
+            system_instruction="Anda adalah router intent persuratan akademik ASURA. Kembalikan output JSON sesuai skema.",
+            prompt=prompt,
+            temperature=0.1,
+            timeout=20.0,
+            want_json=True,
+            json_schema=IntentRouterOutput.model_json_schema(),
+            response_schema=IntentRouterOutput,
+            attachments=attachments,
+            gemini_api_key_override=str(api_key).strip() or None,
+            gemini_models=[model_name, "gemini-2.5-flash", "gemini-2.5-flash-lite"],
         )
         parsed = IntentRouterOutput.model_validate_json(resp.text)
         valid_kodes = {s.kode_surat for s in surat_types}
