@@ -2015,3 +2015,326 @@ class GoogleStudentDocumentAccessTests(TestCase):
         self.assertTrue(all(item["kode_surat"].startswith("CUSTOM") for item in response.data))
 
 
+class Kelompok1ChatAndSignatureModeTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from surat.services.campus_catalog import ensure_campus_surat_types
+
+        ensure_campus_surat_types(force=True)
+        self.client = APIClient()
+        self.faculty = Faculty.objects.create(id="FST-K1", nama_fakultas="Fakultas Sains dan Teknologi")
+        self.department = Department.objects.create(id="FST-IF-K1", fakultas=self.faculty, nama_prodi="Informatika")
+
+        self.user_kaprodi = User.objects.create(
+            id="u-k1-kaprodi",
+            nama="Dr. Kaprodi Uji, M.Kom.",
+            nip_nim="198101012008011001",
+            role="LECTURER",
+            email="kaprodi.k1@uin-suka.ac.id",
+            password="!",
+        )
+        self.kaprodi = Lecturer.objects.create(
+            id="lec-k1-kaprodi",
+            user=self.user_kaprodi,
+            fakultas=self.faculty,
+            prodi=self.department,
+            jabatan_struktural=["Ketua Program Studi Informatika"],
+        )
+        self.department.kaprodi = self.kaprodi
+        self.department.save(update_fields=["kaprodi"])
+
+        self.user_dekan = User.objects.create(
+            id="u-k1-dekan",
+            nama="Prof. Dekan Uji, M.Si.",
+            nip_nim="197501012000032001",
+            role="LECTURER",
+            email="dekan.k1@uin-suka.ac.id",
+            password="!",
+        )
+        self.dekan = Lecturer.objects.create(
+            id="lec-k1-dekan",
+            user=self.user_dekan,
+            fakultas=self.faculty,
+            prodi=self.department,
+            jabatan_struktural=["Dekan Fakultas Sains dan Teknologi"],
+        )
+        self.faculty.dekan = self.dekan
+        self.faculty.save(update_fields=["dekan"])
+
+        self.user_owner = User.objects.create(
+            id="u-k1-owner",
+            nama="Mahasiswa Uji K1",
+            nip_nim="23106050099",
+            role="STUDENT",
+            email="23106050099@student.uin-suka.ac.id",
+            student_email_verified=True,
+            password="!",
+        )
+        self.student_owner = Student.objects.create(
+            nim="23106050099",
+            user=self.user_owner,
+            fakultas=self.faculty,
+            prodi=self.department,
+            semester_aktif=7,
+            tahun_akademik="2026/2027",
+            tahun_masuk=2023,
+            status_akademik="AKTIF",
+            status_pembayaran_ukt="LUNAS",
+        )
+
+        self.user_other = User.objects.create(
+            id="u-k1-other",
+            nama="Mahasiswa Lain K1",
+            nip_nim="23106050098",
+            role="STUDENT",
+            email="23106050098@student.uin-suka.ac.id",
+            student_email_verified=True,
+            password="!",
+        )
+        self.student_other = Student.objects.create(
+            nim="23106050098",
+            user=self.user_other,
+            fakultas=self.faculty,
+            prodi=self.department,
+            semester_aktif=7,
+            tahun_akademik="2026/2027",
+            tahun_masuk=2023,
+            status_akademik="AKTIF",
+            status_pembayaran_ukt="LUNAS",
+        )
+
+        self.type_skmk = SuratType.objects.get(kode_surat="SK-MK")
+        self.type_custom = SuratType.objects.get(kode_surat="CUSTOM-UMUM")
+
+    def test_catalog_summary_and_fallback_hide_internal_codes(self):
+        from surat.services.conversational_ai import get_catalog_summary_lines, strip_internal_surat_codes
+        from surat.services.route_intent import _fallback_local_route
+
+        summary_text = "\n".join(get_catalog_summary_lines())
+        self.assertIn("Surat Keterangan Masih Kuliah", summary_text)
+        for code in ("SK-MK", "SI-MAG", "SI-PKL", "SR-PNL", "CUSTOM-UMUM"):
+            self.assertNotIn(f"({code})", summary_text)
+            self.assertNotIn(code, summary_text)
+
+        cleaned = strip_internal_surat_codes(
+            "Silakan pilih:\n- Surat Keterangan Masih Kuliah (SK-MK)\n- Surat Permohonan Izin Magang (`SI-MAG`)"
+        )
+        self.assertEqual(
+            cleaned,
+            "Silakan pilih:\n- Surat Keterangan Masih Kuliah\n- Surat Permohonan Izin Magang",
+        )
+
+        fallback_res = _fallback_local_route("bisa buat surat apa saja?")
+        self.assertIn("Surat Keterangan Masih Kuliah", fallback_res.explanation_or_response)
+        self.assertNotIn("SK-MK", fallback_res.explanation_or_response)
+        self.assertNotIn("SI-MAG", fallback_res.explanation_or_response)
+
+    def test_chat_clarification_hides_code_in_label_but_keeps_code_in_value(self):
+        from surat.services.route_intent import IntentCategoryEnum, IntentRouterOutput
+
+        thread = ChatThread.objects.create(user=self.user_owner, title="Uji Klarifikasi")
+        mocked_router = IntentRouterOutput(
+            category=IntentCategoryEnum.AMBIGUOUS,
+            candidate_kodes=["SI-MAG", "SI-PKL"],
+            detected_document_summary="Dokumen penerimaan kegiatan lapangan",
+        )
+        self.client.force_authenticate(user=self.user_owner)
+        with patch("surat.services.chat_workflow.route_intent_with_ai", return_value=mocked_router):
+            post_res = self.client.post(
+                f"/api/surat/chat/{thread.id}/",
+                {"message": "saya punya dokumen dari perusahaan untuk kegiatan kerja"},
+                format="json",
+            )
+        self.assertEqual(post_res.status_code, 200)
+        self.assertEqual(post_res.data.get("action_required"), "intent_clarification")
+        options = post_res.data.get("action_options") or []
+        self.assertEqual(
+            options,
+            [
+                {"label": "Surat Permohonan Izin Magang", "value": "SI-MAG"},
+                {"label": "Surat Permohonan Izin PPL/PLP/PKL/KP/PPS", "value": "SI-PKL"},
+            ],
+        )
+        self.assertNotIn("(SI-MAG)", post_res.data.get("reply", ""))
+        self.assertNotIn("(SI-PKL)", post_res.data.get("reply", ""))
+
+        get_res = self.client.get(f"/api/surat/chat/{thread.id}/")
+        self.assertEqual(get_res.status_code, 200)
+        self.assertEqual(get_res.data.get("action_options"), options)
+
+    def test_signature_mode_api_toggles_and_regenerates_pdf_and_enforces_permissions(self):
+        import os
+        from django.conf import settings
+        from surat.views_extra import _build_official_a4_html
+
+        official_req = SuratRequest.objects.create(
+            student=self.student_owner,
+            kode_surat=self.type_skmk,
+            nomor_surat_resmi="001/Un.02/TST/KM.00.4/12/2026",
+            final_approved_content="Yang bersangkutan adalah mahasiswa aktif semester 7 Program Studi Informatika.",
+            ai_original_draft="Yang bersangkutan adalah mahasiswa aktif semester 7 Program Studi Informatika.",
+            payload_data={"keperluan_surat": "Pengajuan Beasiswa"},
+            qr_verification_code="https://example.test/surat/verify/abc123token/",
+            status=SuratStatus.APPROVED,
+        )
+        custom_req = SuratRequest.objects.create(
+            student=self.student_owner,
+            kode_surat=self.type_custom,
+            final_approved_content="Dengan hormat, saya memohon izin.",
+            ai_original_draft="Dengan hormat, saya memohon izin.",
+            payload_data={"judul_surat": "Surat Izin", "instansi_tujuan": "Dosen", "keperluan_surat": "Izin"},
+            status=SuratStatus.APPROVED,
+        )
+
+        url = f"/api/surat/requests/{official_req.id}/signature-mode/"
+        pdf_path = os.path.join(settings.BASE_DIR, "media", "generated_pdf", f"surat_{official_req.id}.pdf")
+        if os.path.exists(pdf_path):
+            os.remove(pdf_path)
+
+        try:
+            self.client.force_authenticate(user=None)
+            self.assertEqual(self.client.post(url, {"signature_mode": "wet"}, format="json").status_code, 401)
+
+            self.client.force_authenticate(user=self.user_other)
+            self.assertEqual(self.client.post(url, {"signature_mode": "wet"}, format="json").status_code, 403)
+
+            self.client.force_authenticate(user=self.user_owner)
+            self.assertEqual(self.client.post(url, {"signature_mode": "invalid"}, format="json").status_code, 400)
+            self.assertEqual(
+                self.client.post(
+                    f"/api/surat/requests/{custom_req.id}/signature-mode/",
+                    {"signature_mode": "wet"},
+                    format="json",
+                ).status_code,
+                400,
+            )
+
+            detail_default = self.client.get(f"/api/surat/requests/{official_req.id}/")
+            self.assertEqual(detail_default.status_code, 200)
+            self.assertEqual(detail_default.data.get("signature_mode"), "barcode")
+
+            wet_res = self.client.post(url, {"signature_mode": "wet"}, format="json")
+            self.assertEqual(wet_res.status_code, 200)
+            self.assertEqual(wet_res.data.get("signature_mode"), "wet")
+            official_req.refresh_from_db()
+            self.assertEqual(official_req.payload_data.get("_signature_mode"), "wet")
+            self.assertTrue(os.path.exists(pdf_path))
+            self.assertGreater(os.path.getsize(pdf_path), 0)
+
+            wet_html = _build_official_a4_html(official_req)
+            self.assertNotIn("data:image/png;base64,", wet_html)
+            self.assertIn("height: 68px", wet_html)
+
+            detail_wet = self.client.get(f"/api/surat/requests/{official_req.id}/")
+            self.assertEqual(detail_wet.data.get("signature_mode"), "wet")
+
+            qr_res = self.client.patch(url, {"signature_mode": "barcode"}, format="json")
+            self.assertEqual(qr_res.status_code, 200)
+            self.assertEqual(qr_res.data.get("signature_mode"), "barcode")
+            official_req.refresh_from_db()
+            self.assertEqual(official_req.payload_data.get("_signature_mode"), "barcode")
+
+            barcode_html = _build_official_a4_html(official_req)
+            self.assertEqual(barcode_html.count("data:image/png;base64,"), 1)
+            self.assertNotIn("Ditandatangani secara elektronik", barcode_html)
+        finally:
+            if os.path.exists(pdf_path):
+                os.remove(pdf_path)
+
+    def test_pdf_generator_safe_renders_selected_signature_mode_only(self):
+        import os
+        from django.conf import settings
+        from surat.services.pdf_generator_safe import generate_and_save_official_pdf
+
+        captured = []
+        import xhtml2pdf.pisa as pisa_mod
+        orig_create_pdf = pisa_mod.CreatePDF
+
+        def _spy_create_pdf(html_doc, *args, **kwargs):
+            captured.append(html_doc)
+            return orig_create_pdf(html_doc, *args, **kwargs)
+
+        base_ctx = {
+            "id": 9901,
+            "surat_request_id": 9901,
+            "kode_surat": "SK-MK",
+            "nomor_surat": "009/Un.02/TST/KM.00.4/12/2026",
+            "nama_surat": "Surat Keterangan Masih Kuliah",
+            "nama_mahasiswa": "Mahasiswa Uji K1",
+            "nim": "23106050099",
+            "program_studi": "Informatika",
+            "fakultas": "Sains dan Teknologi",
+            "semester_aktif": "7",
+            "tahun_akademik": "2026/2027",
+            "final_approved_content": "Mahasiswa aktif kuliah semester 7.",
+            "qr_verification_code": "https://example.test/surat/verify/qr9901/",
+            "nama_penandatangan": "Prof. Dekan Uji, M.Si.",
+            "nip_penandatangan": "197501012000032001",
+            "jabatan_penandatangan": "Dekan Fakultas Sains dan Teknologi",
+        }
+
+        pdf_id_path = os.path.join(settings.BASE_DIR, "media", "generated_pdf", "surat_9901.pdf")
+        pdf_num_path = os.path.join(
+            settings.BASE_DIR,
+            "media",
+            "generated_pdf",
+            "surat_009_Un.02_TST_KM.00.4_12_2026.pdf",
+        )
+        try:
+            with patch("xhtml2pdf.pisa.CreatePDF", side_effect=_spy_create_pdf):
+                generate_and_save_official_pdf({**base_ctx, "signature_mode": "barcode"})
+                generate_and_save_official_pdf({**base_ctx, "signature_mode": "wet"})
+
+            self.assertEqual(len(captured), 2)
+            barcode_doc, wet_doc = captured
+            self.assertNotIn("SIGNED · Valid ID", barcode_doc)
+            self.assertEqual(barcode_doc.count("data:image/png;base64,"), 1)
+            self.assertIn("pindai QR-Code", barcode_doc)
+
+            self.assertNotIn("SIGNED · Valid ID", wet_doc)
+            self.assertNotIn("data:image/png;base64,", wet_doc)
+            self.assertNotIn("pindai QR-Code", wet_doc)
+            self.assertIn("height: 68px", wet_doc)
+        finally:
+            for p in (pdf_id_path, pdf_num_path):
+                if os.path.exists(p):
+                    os.remove(p)
+
+    def test_upload_signature_api_works_without_name_error(self):
+        import base64
+        import io
+        import os
+        from PIL import Image
+        from django.conf import settings
+
+        official_req = SuratRequest.objects.create(
+            student=self.student_owner,
+            kode_surat=self.type_skmk,
+            nomor_surat_resmi="002/Un.02/TST/KM.00.4/12/2026",
+            final_approved_content="Mahasiswa aktif kuliah.",
+            ai_original_draft="Mahasiswa aktif kuliah.",
+            payload_data={"keperluan_surat": "Beasiswa", "_signature_mode": "wet"},
+            status=SuratStatus.APPROVED,
+        )
+        buf = io.BytesIO()
+        Image.new("RGBA", (20, 20), (0, 0, 0, 255)).save(buf, format="PNG")
+        data_uri = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
+
+        pdf_path = os.path.join(settings.BASE_DIR, "media", "generated_pdf", f"surat_{official_req.id}.pdf")
+        sig_path = os.path.join(settings.BASE_DIR, "media", "signatures", f"req_{official_req.id}.png")
+        try:
+            self.client.force_authenticate(user=self.user_owner)
+            res = self.client.post(
+                f"/api/surat/requests/{official_req.id}/upload-signature/",
+                {"signature_data_uri": data_uri},
+                format="json",
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertTrue(os.path.exists(pdf_path))
+        finally:
+            for p in (pdf_path, sig_path):
+                if os.path.exists(p):
+                    os.remove(p)
+
+
+

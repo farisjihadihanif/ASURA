@@ -840,7 +840,7 @@ def process_slot_filling_redis(
                 has_attachments=has_attachments,
             )
             if validated_val:
-                # Tolak nilai slot yang hanya mengulang nama/kode surat atau kalimat niat awal (mis. "Surat Keterangan Lulus (SK-LL)")
+                # Tolak nilai slot yang hanya mengulang nama/kode surat atau kalimat niat awal
                 field_type = str(field_map[field_key].get("type") or "string").strip().lower()
                 if field_type != "date" and not field_key.startswith("tanggal_") and field_key != "judul_surat":
                     val_extra_tokens = [

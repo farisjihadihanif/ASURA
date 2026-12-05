@@ -35,14 +35,15 @@ def _stable_nonip_key(fakultas_id: str, nama_lengkap: str) -> str:
     return f"NONIP-{digest}"
 
 
-def _upsert_student_user(nip_nim: str, nama: str) -> User:
+def _upsert_user(nip_nim: str, nama: str, role: str = "STUDENT") -> User:
+    """Helper idempoten (juga dipakai unit test accounts/test_admin.py)."""
     user = User.objects.filter(Q(nip_nim=nip_nim) | Q(id=nip_nim)).first()
     if user is None:
         user = User.objects.create(
             id=nip_nim,
             nip_nim=nip_nim,
             nama=nama,
-            role="STUDENT",
+            role=role,
             password=DEFAULT_PW_HASH,
             account_origin=User.AccountOrigin.SEED_IMPORT,
         )
@@ -169,6 +170,9 @@ class Command(BaseCommand):
         courses_by_prodi: dict[str, dict[int, list[Course]]] = {}
 
         fak_csv = {r["fakultas_id"].strip(): r for r in load_master_csv("data_fakultas.csv") if r.get("fakultas_id")}
+        existing_courses = {c.kode_matkul: c for c in Course.objects.all()}
+        new_courses: list[Course] = []
+        upd_courses: list[Course] = []
 
         n_prodi = n_course = 0
         for _kode_fak, fak_id, fak_nama, prodis in FACULTIES:
@@ -190,7 +194,6 @@ class Command(BaseCommand):
                     default_dept_by_fac[fak_id] = dept
                 n_prodi += 1
 
-                # Seed kurikulum contoh hanya untuk unit akademik (bukan REKTORAT)
                 if fak_id != "REKTORAT":
                     core = CORE_COURSES[prodi_id]
                     courses_by_sem = {}
@@ -202,13 +205,25 @@ class Command(BaseCommand):
                         ]
                         courses_by_sem[sem] = []
                         for kode, nama, sks in specs:
-                            c, _ = Course.objects.update_or_create(
-                                kode_matkul=kode,
-                                defaults={"nama_matkul": nama, "sks": sks, "prodi": dept},
-                            )
+                            c = existing_courses.get(kode)
+                            if c is None:
+                                c = Course(kode_matkul=kode, nama_matkul=nama, sks=sks, prodi=dept)
+                                new_courses.append(c)
+                                existing_courses[kode] = c
+                            else:
+                                if c.nama_matkul != nama or c.sks != sks or c.prodi_id != dept.id:
+                                    c.nama_matkul = nama
+                                    c.sks = sks
+                                    c.prodi = dept
+                                    upd_courses.append(c)
                             courses_by_sem[sem].append(c)
                             n_course += 1
                     courses_by_prodi[prodi_id] = courses_by_sem
+
+        if new_courses:
+            Course.objects.bulk_create(new_courses, batch_size=300)
+        if upd_courses:
+            Course.objects.bulk_update(upd_courses, ["nama_matkul", "sks", "prodi"], batch_size=300)
 
         # 2. Seed seluruh dosen & pejabat resmi dari accounts/data/data_dosen.csv (739 orang unik!)
         dosen_csv = load_master_csv("data_dosen.csv")
@@ -234,6 +249,7 @@ class Command(BaseCommand):
         updated_users: list[User] = []
         updated_lecs: list[Lecturer] = []
         pending_lec_records: list[tuple[dict, User, Faculty, Department, str, list[str]]] = []
+        seen_uids: set[str] = set()
 
         for row in dosen_csv:
             fid = (row.get("fakultas_id") or "").strip()
@@ -278,18 +294,22 @@ class Command(BaseCommand):
                 if user.nama != nama and user.account_origin in (User.AccountOrigin.SEED_IMPORT, User.AccountOrigin.UNKNOWN):
                     user.nama = nama
                     changed = True
-                if nip_val and not user.nip_nim:
+                if nip_val and not user.nip_nim and nip_val not in existing_users_by_nip:
                     user.nip_nim = nip_val
+                    existing_users_by_nip[nip_val] = user
                     changed = True
                 if changed:
                     updated_users.append(user)
 
+            if user.id in seen_uids:
+                continue
+            seen_uids.add(user.id)
             pending_lec_records.append((row, user, faculty, dept, lid, jabs))
 
         if new_users:
-            User.objects.bulk_create(new_users, batch_size=200)
+            User.objects.bulk_create(new_users, batch_size=250)
         if updated_users:
-            User.objects.bulk_update(updated_users, ["nama", "nip_nim"], batch_size=200)
+            User.objects.bulk_update(updated_users, ["nama", "nip_nim"], batch_size=250)
 
         for row, user, faculty, dept, lid, jabs in pending_lec_records:
             lec = existing_lecs_by_uid.get(user.id) or existing_lecs_by_id.get(lid)
@@ -319,11 +339,11 @@ class Command(BaseCommand):
             lecs_by_fac.setdefault(faculty.id, []).append(lec)
 
         if new_lecs:
-            Lecturer.objects.bulk_create(new_lecs, batch_size=200)
+            Lecturer.objects.bulk_create(new_lecs, batch_size=250)
         if updated_lecs:
-            Lecturer.objects.bulk_update(updated_lecs, ["user", "fakultas", "prodi", "jabatan_struktural"], batch_size=200)
+            Lecturer.objects.bulk_update(updated_lecs, ["user", "fakultas", "prodi", "jabatan_struktural"], batch_size=250)
 
-        # 3. Petakan Pejabat Penandatangan Resmi ke relasi Faculty (dekan/wadek_1/wadek_3) & Department (kaprodi)
+        # 3. Petakan Pejabat Penandatangan Resmi ke relasi Faculty & Department
         def _find_lec(nip_raw: str, nama_raw: str):
             nip_c = re.sub(r"\s+", "", (nip_raw or "")).strip()
             if nip_c and nip_c in lec_by_nip:
@@ -347,10 +367,8 @@ class Command(BaseCommand):
             elif kode_jab == "KABAG_TU" and fid == "PPS" and not fac_obj.wadek_3_id:
                 fac_obj.wadek_3 = lec
             elif kode_jab == "KAPRODI" and pid in dept_map:
-                dept_obj = dept_map[pid]
-                dept_obj.kaprodi = lec
+                dept_map[pid].kaprodi = lec
 
-        # Petakan Pejabat Rektorat ke Faculty REKTORAT
         if "REKTORAT" in fac_map:
             rek_fac = fac_map["REKTORAT"]
             for r in pej_csv:
@@ -365,7 +383,6 @@ class Command(BaseCommand):
                 elif kj == "WAKIL_REKTOR_3":
                     rek_fac.wadek_3 = lec
 
-        # Untuk FKIK (fakultas baru — belum ada SK Dekan di direktori publik), isi penandatangan sementara dari dosen FKIK SIA
         if "FKIK" in fac_map and not fac_map["FKIK"].dekan_id:
             fkik_pool = lecs_by_fac.get("FKIK") or []
             if fkik_pool:
@@ -383,7 +400,6 @@ class Command(BaseCommand):
         for fac_obj in fac_map.values():
             fac_obj.save(update_fields=["dekan", "wadek_1", "wadek_3"])
 
-        # Pastikan setiap prodi yang punya dosen tetapi belum punya kaprodi terisi dosen pertama prodi tersebut
         for pid, dept_obj in dept_map.items():
             if not dept_obj.kaprodi_id:
                 pool = lecs_by_prodi.get(pid) or lecs_by_fac.get(dept_obj.fakultas_id) or []
@@ -391,11 +407,14 @@ class Command(BaseCommand):
                     dept_obj.kaprodi = pool[0]
             dept_obj.save(update_fields=["kaprodi"])
 
-        # 4. Seed / perbarui mahasiswa contoh (1 per prodi S1 + Faris 23106050031, tanpa menimpa data asli akun aktif!)
+        # 4. Seed / perbarui mahasiswa contoh (tanpa menimpa data asli akun aktif / sinkronisasi SIA!)
         keep_nims: set[str] = set()
         stu_counter = 0
         n_stu = 0
         pa_faris = lec_by_nip.get(PA_FARIS_NIP)
+        existing_students_by_nim = {
+            s.nim: s for s in Student.objects.select_related("user").all()
+        }
 
         for kode_fak, fak_id, _fak_nama, prodis in FACULTIES:
             if fak_id in ("PPS", "REKTORAT"):
@@ -419,10 +438,9 @@ class Command(BaseCommand):
                         is_faris = nim == FARIS_NIM
                         stu_counter += 1
                         nama = "Faris Jihadi Hanif Lubis" if is_faris else person_name(stu_counter, 2)
-                        existing_student = Student.objects.filter(nim=nim).select_related("user").first()
+                        existing_student = existing_students_by_nim.get(nim)
 
                         if existing_student and existing_student.user.account_origin != User.AccountOrigin.SEED_IMPORT:
-                            # Jaga data asli mahasiswa (seperti hasil sinkronisasi SIA Faris)!
                             upd = []
                             if existing_student.fakultas_id != faculty.id:
                                 existing_student.fakultas = faculty
@@ -439,7 +457,7 @@ class Command(BaseCommand):
                             n_stu += 1
                             continue
 
-                        user = existing_student.user if existing_student else _upsert_student_user(nim, nama)
+                        user = existing_student.user if existing_student else _upsert_user(nim, nama, "STUDENT")
                         student, _ = Student.objects.update_or_create(
                             nim=nim,
                             defaults={
@@ -458,33 +476,30 @@ class Command(BaseCommand):
                                 "nama_beasiswa_aktif": None,
                             },
                         )
-                        if courses_by_sem and prodi_lecs:
-                            have = set(StudentCourse.objects.filter(student=student).values_list("course_id", flat=True))
+                        if courses_by_sem and prodi_lecs and existing_student is None:
                             ips, new_rows = [], []
                             for sem in range(1, semester + 1):
                                 done = sem < semester
                                 for c_i, course in enumerate(courses_by_sem.get(sem, [])):
                                     ip = Decimal(str(round(rnd.uniform(3.0, 4.0), 2))) if done else None
-                                    if course.kode_matkul not in have:
-                                        new_rows.append(StudentCourse(
-                                            student=student,
-                                            course=course,
-                                            lecturer=prodi_lecs[(sem + c_i) % len(prodi_lecs)],
-                                            semester_taken=sem,
-                                            tahun_akademik=tahun_akademik,
-                                            status_krs="LULUS" if done else "AMBIL",
-                                            ip=ip,
-                                        ))
+                                    new_rows.append(StudentCourse(
+                                        student=student,
+                                        course=course,
+                                        lecturer=prodi_lecs[(sem + c_i) % len(prodi_lecs)],
+                                        semester_taken=sem,
+                                        tahun_akademik=tahun_akademik,
+                                        status_krs="LULUS" if done else "AMBIL",
+                                        ip=ip,
+                                    ))
                                     if done and ip is not None:
                                         ips.append(float(ip))
                             if new_rows:
-                                StudentCourse.objects.bulk_create(new_rows, batch_size=200)
-                            if existing_student is None or student.total_sks_lulus == 0:
-                                total_sks = 130 if is_faris else min(132, 19 * (semester - 1))
-                                student.total_sks = total_sks
-                                student.total_sks_lulus = total_sks
-                                student.ipk_kumulatif = Decimal("3.63") if is_faris else (Decimal(str(round(sum(ips) / len(ips), 2))) if ips else Decimal("3.72"))
-                                student.save(update_fields=["total_sks", "total_sks_lulus", "ipk_kumulatif"])
+                                StudentCourse.objects.bulk_create(new_rows, batch_size=250)
+                            total_sks = 130 if is_faris else min(132, 19 * (semester - 1))
+                            student.total_sks = total_sks
+                            student.total_sks_lulus = total_sks
+                            student.ipk_kumulatif = Decimal("3.63") if is_faris else (Decimal(str(round(sum(ips) / len(ips), 2))) if ips else Decimal("3.72"))
+                            student.save(update_fields=["total_sks", "total_sks_lulus", "ipk_kumulatif"])
                         n_stu += 1
 
         # 5. Migrasi fakultas dummy lama (FT/FK) & bersihkan dosen dummy lama hasil seed fiktif
@@ -506,23 +521,23 @@ class Command(BaseCommand):
         if stale_lecs and fallback_fst_lec:
             stale_lec_ids = [l.id for l in stale_lecs]
             stale_lec_uids = [l.user_id for l in stale_lecs]
-            # Alihkan referensi FK Student & StudentCourse sebelum menghapus dosen dummy lama
+            # Field FK resmi di accounts.models.Student: dosen_pembimbing_akademik, dosen_pembimbing_skripsi, koordinator_magang_prodi
             for stu in Student.objects.filter(
                 Q(dosen_pembimbing_akademik_id__in=stale_lec_ids)
                 | Q(dosen_pembimbing_skripsi_id__in=stale_lec_ids)
-                | Q(dosen_pembimbing_magang_id__in=stale_lec_ids)
+                | Q(koordinator_magang_prodi_id__in=stale_lec_ids)
             ):
                 rep = (lecs_by_prodi.get(stu.prodi_id) or lecs_by_fac.get(stu.fakultas_id) or [fallback_fst_lec])[0]
                 changed_f = []
                 if stu.dosen_pembimbing_akademik_id in stale_lec_ids:
                     stu.dosen_pembimbing_akademik = pa_faris if (stu.nim == FARIS_NIM and pa_faris) else rep
                     changed_f.append("dosen_pembimbing_akademik")
-                if getattr(stu, "dosen_pembimbing_skripsi_id", None) in stale_lec_ids:
+                if stu.dosen_pembimbing_skripsi_id in stale_lec_ids:
                     stu.dosen_pembimbing_skripsi = rep
                     changed_f.append("dosen_pembimbing_skripsi")
-                if getattr(stu, "dosen_pembimbing_magang_id", None) in stale_lec_ids:
-                    stu.dosen_pembimbing_magang = rep
-                    changed_f.append("dosen_pembimbing_magang")
+                if stu.koordinator_magang_prodi_id in stale_lec_ids:
+                    stu.koordinator_magang_prodi = rep
+                    changed_f.append("koordinator_magang_prodi")
                 if changed_f:
                     stu.save(update_fields=changed_f)
 

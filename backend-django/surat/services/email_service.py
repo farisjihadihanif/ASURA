@@ -6,7 +6,7 @@ import requests
 from email.utils import formataddr, parseaddr
 from django.conf import settings
 logger = logging.getLogger(__name__)
-SENDER_DISPLAY_NAME = "Auto Surat Reasoning Agent Asura"
+SENDER_DISPLAY_NAME = "ASURA UIN Sunan Kalijaga"
 
 
 def _named_sender(value: str) -> tuple[str, str]:
@@ -78,7 +78,7 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
     # 2. Coba Brevo HTTP API jika BREVO_API_KEY tersedia
     brevo_key = _load_env_var("BREVO_API_KEY")
     if brevo_key:
-        sender_email = _load_env_var("DEFAULT_FROM_EMAIL", "bintangwp123@gmail.com")
+        sender_email = _load_env_var("DEFAULT_FROM_EMAIL") or _load_env_var("BREVO_SENDER_EMAIL", "asura.uinsuka@gmail.com")
         html_body = (body_message or "").replace("\n", "<br>")
         brevo_payload = {
             "sender": {"name": SENDER_DISPLAY_NAME, "email": parseaddr(sender_email)[1] or sender_email},

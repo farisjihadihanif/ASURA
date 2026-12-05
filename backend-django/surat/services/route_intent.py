@@ -29,7 +29,7 @@ def _fallback_local_route(cleaned_msg: str) -> IntentRouterOutput:
     lower = cleaned_msg.lower()
     if any(q in lower for q in ("apa aja", "apa saja", "jenis surat", "daftar surat", "bisa buat surat apa", "surat apa")):
         from surat.models import SuratType
-        daftar = "\n".join(f"- **{s.nama_surat}** (`{s.kode_surat}`)" for s in SuratType.objects.filter(kode_surat__in=CATALOG_CODES).order_by("kategori", "nama_surat"))
+        daftar = "\n".join(f"- **{s.nama_surat}**" for s in SuratType.objects.filter(kode_surat__in=CATALOG_CODES).order_by("kategori", "nama_surat"))
         return IntentRouterOutput(
             category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
             explanation_or_response=(

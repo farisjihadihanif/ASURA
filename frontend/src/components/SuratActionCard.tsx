@@ -9,6 +9,7 @@ import {
   AlertCircle,
   Loader2,
   PenTool,
+  QrCode,
 } from 'lucide-react';
 import suratService from '../services/suratService';
 import api, { extractErrorMessage } from '../services/api';
@@ -59,11 +60,28 @@ export const SuratActionCard: React.FC<SuratActionCardProps> = ({
   const [recipientEmail, setRecipientEmail] = useState(
     suratRequest.target_destination_address || defaultEmail
   );
-  const [busyAction, setBusyAction] = useState<'email' | 'print' | 'sign' | null>(null);
+  const [busyAction, setBusyAction] = useState<'email' | 'print' | 'sign' | 'sigmode' | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const sigInputRef = useRef<HTMLInputElement | null>(null);
   const isCustomSurat = Boolean(suratRequest.kode_surat && suratRequest.kode_surat.toUpperCase().startsWith('CUSTOM'));
   const isApprovedOrDone = isCustomSurat || ['APPROVED', 'SENT', 'PRINTED'].includes(suratRequest.status);
+  const rawSigMode = suratRequest.signature_mode || (suratRequest.payload_data?._signature_mode as string | undefined);
+  const activeSignatureMode: 'barcode' | 'wet' = rawSigMode === 'wet' ? 'wet' : 'barcode';
+
+  const handleChangeSignatureMode = async (nextMode: 'barcode' | 'wet') => {
+    if (nextMode === activeSignatureMode || busyAction !== null) return;
+    setBusyAction('sigmode');
+    setFeedback(null);
+    try {
+      const res = await suratService.updateSignatureMode(suratRequest.id, nextMode);
+      setFeedback({ type: 'ok', text: res.message || 'Mode tanda tangan diperbarui.' });
+      await onUpdated();
+    } catch (err) {
+      setFeedback({ type: 'err', text: extractErrorMessage(err, 'Gagal mengubah mode tanda tangan.') });
+    } finally {
+      setBusyAction(null);
+    }
+  };
   const handleUploadMySignature = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -171,6 +189,47 @@ export const SuratActionCard: React.FC<SuratActionCardProps> = ({
               ? 'Surat custom selesai disusun atas namamu sendiri. Pilih tindakan:'
               : 'Surat resmi sudah terbit. Pilih tindakan selanjutnya:'}
           </p>
+          {!isCustomSurat && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-medium text-[#857870]">Tanda Tangan:</span>
+              <div className="inline-flex rounded-xl border border-[#eadfd7] bg-[#fbf5f0] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleChangeSignatureMode('barcode')}
+                  disabled={busyAction !== null}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 ${
+                    activeSignatureMode === 'barcode'
+                      ? 'bg-[#27211e] text-white shadow-2xs'
+                      : 'text-[#6b5e57] hover:text-[#27211e]'
+                  }`}
+                >
+                  {busyAction === 'sigmode' && activeSignatureMode !== 'barcode' ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <QrCode className="w-3 h-3" />
+                  )}
+                  Barcode (QR)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleChangeSignatureMode('wet')}
+                  disabled={busyAction !== null}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-60 ${
+                    activeSignatureMode === 'wet'
+                      ? 'bg-[#27211e] text-white shadow-2xs'
+                      : 'text-[#6b5e57] hover:text-[#27211e]'
+                  }`}
+                >
+                  {busyAction === 'sigmode' && activeSignatureMode !== 'wet' ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <PenTool className="w-3 h-3" />
+                  )}
+                  TTD Basah
+                </button>
+              </div>
+            </div>
+          )}
           <input
             ref={sigInputRef}
             type="file"

@@ -14,7 +14,8 @@ from accounts.authentication import CustomJWTAuthentication
 from .models import ChatMessage, ChatThread, SuratRequest, SuratStatus
 from .services.email_service import send_surat_via_gmail_admin
 from .services.manual_handlers import resolve_official_approver
-from .services.pdf_generator_safe import generate_and_save_official_pdf, clean_letter_body_text
+from .services import pdf_generator_safe
+from .services.pdf_generator_safe import clean_letter_body_text, normalize_signature_mode
 from .services.signature_storage import resolve_signature_path_and_uri, humanize_jabatan, clean_fakultas_name
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,20 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
     qr_img_html = _build_qr_img_html(qr_url)
     qr_token = str(qr_url).rstrip("/").split("/")[-1][:8].upper()
     signer_nama, signer_nip, signer_jabatan = _resolve_signer(surat_req)
+    signature_mode = normalize_signature_mode(payload.get("_signature_mode"))
+    if signature_mode == "wet":
+        sig_uri = resolve_signature_path_and_uri(surat_id=surat_req.id, context_data=payload)[1]
+        right_sig_html = (
+            f"<div style='margin:6px 0;'><img src='{sig_uri}' style='height:92px;max-width:230px;width:auto;' /></div>"
+            if sig_uri
+            else "<div style='height: 68px; line-height: 68px;'>&nbsp;</div>"
+        )
+    else:
+        right_sig_html = (
+            f"<div style='margin:6px 0;'>{qr_img_html}"
+            f"<div style='font-family: monospace; font-size: 7.5pt; color: #333; margin-top: 2px;'>{qr_token}</div>"
+            f"</div>"
+        )
     pemohon_rows_html = (
         f"<tr><td style='width: 155px; padding: 2px 0;'>Nama</td><td style='width: 14px;'>:</td><td><b>{requester_nama}</b></td></tr>"
         f"<tr><td style='padding: 2px 0;'>NIP</td><td>:</td><td>{requester_id}</td></tr>"
@@ -175,18 +190,11 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
   </p>
   <table style="margin-top: 10px;">
     <tr>
-      <td style="width: 48%; padding-right: 16px; vertical-align: bottom;">
-        <div style="font-size: 7.5pt; color: #333;">
-          {qr_img_html}<br/>
-          <b>Ditandatangani secara elektronik (ASURA)</b><br/>
-          Pindai QR untuk memeriksa keaslian.<br/>
-          Kode: {qr_token}
-        </div>
-      </td>
+      <td style="width: 48%; padding-right: 16px; vertical-align: bottom;"></td>
       <td style="width: 52%; padding-left: 24px; text-align: left;">
         <div>Yogyakarta, {tanggal_surat}</div>
         <div>{humanize_jabatan(signer_jabatan, fakultas_nama)},</div>
-        {(f"<div style='margin:6px 0;'><img src='{resolve_signature_path_and_uri(surat_id=surat_req.id, context_data=surat_req.payload_data)[1]}' style='height:92px;max-width:230px;width:auto;' /></div>" if resolve_signature_path_and_uri(surat_id=surat_req.id, context_data=surat_req.payload_data)[1] else "<br/><br/><br/>")}
+        {right_sig_html}
         <div style="font-weight: bold; text-decoration: underline;">{signer_nama}</div>
         <div style="font-size: 10.5pt;">NIP. {signer_nip}</div>
       </td>
@@ -194,50 +202,59 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
   </table>
 </body>
 </html>"""
+
+
+def _regenerate_official_pdf_for_request(surat_req: SuratRequest) -> str:
+    requester = surat_req.requester_profile
+    requester_user = surat_req.requester_user
+    requester_nama = getattr(requester_user, "nama", None) or "-"
+    requester_id = surat_req.requester_identifier or "-"
+    is_lecturer = surat_req.requester_role == "LECTURER"
+    prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "-"
+    fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "-")
+    nomor_resmi = surat_req.nomor_surat_resmi or "-"
+    id_word = "NIP" if is_lecturer else "NIM"
+    pdata = surat_req.payload_data or {}
+    effective_content = (
+        (surat_req.final_approved_content or "").strip()
+        or (surat_req.ai_original_draft or "").strip()
+        or f"Dengan ini menerangkan bahwa {requester_nama} ({id_word} {requester_id}) mengajukan {surat_req.kode_surat.nama_surat}."
+    )
+    signer_nama, signer_nip, signer_jabatan = _resolve_signer(surat_req)
+    return pdf_generator_safe.generate_and_save_official_pdf(
+        {
+            "id": surat_req.id,
+            "surat_request_id": surat_req.id,
+            "kode_surat": surat_req.kode_surat.kode_surat,
+            "is_custom_personal": _is_custom_surat(surat_req),
+            "requester_role": surat_req.requester_role,
+            "jabatan_pemohon": ", ".join(getattr(requester, "jabatan_struktural", None) or []) if is_lecturer else "",
+            "nomor_surat": nomor_resmi,
+            "nama_surat": pdata.get("judul_surat") or surat_req.kode_surat.nama_surat,
+            "nama_mahasiswa": requester_nama,
+            "nim": requester_id,
+            "program_studi": prodi_nama,
+            "fakultas": fakultas_nama,
+            "semester_aktif": getattr(requester, "semester_aktif", "") if requester else "",
+            "tahun_akademik": getattr(requester, "tahun_akademik", "") if requester else "",
+            "final_approved_content": effective_content,
+            "isi_surat": effective_content,
+            "payload": pdata,
+            "signature_mode": normalize_signature_mode(pdata.get("_signature_mode")),
+            "qr_verification_code": surat_req.qr_verification_code or nomor_resmi,
+            "nama_penandatangan": signer_nama,
+            "nip_penandatangan": signer_nip,
+            "jabatan_penandatangan": signer_jabatan,
+        }
+    )
+
+
 def _ensure_pdf_on_disk(surat_req: SuratRequest) -> str:
     pdf_dir = os.path.join(settings.BASE_DIR, "media", "generated_pdf")
     os.makedirs(pdf_dir, exist_ok=True)
     target_pdf = os.path.join(pdf_dir, f"surat_{surat_req.id}.pdf")
     if not (os.path.exists(target_pdf) and os.path.getsize(target_pdf) > 0):
-        requester = surat_req.requester_profile
-        requester_user = surat_req.requester_user
-        requester_nama = getattr(requester_user, "nama", None) or "-"
-        requester_id = surat_req.requester_identifier or "-"
-        is_lecturer = surat_req.requester_role == "LECTURER"
-        prodi_nama = getattr(surat_req.requester_prodi, "nama_prodi", None) or "-"
-        fakultas_nama = clean_fakultas_name(getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "-")
-        nomor_resmi = surat_req.nomor_surat_resmi or "-"
-        id_word = "NIP" if is_lecturer else "NIM"
-        effective_content = (
-            (surat_req.final_approved_content or "").strip()
-            or (surat_req.ai_original_draft or "").strip()
-            or f"Dengan ini menerangkan bahwa {requester_nama} ({id_word} {requester_id}) mengajukan {surat_req.kode_surat.nama_surat}."
-        )
-        generate_and_save_official_pdf(
-            {
-                "id": surat_req.id,
-                "surat_request_id": surat_req.id,
-                "kode_surat": surat_req.kode_surat.kode_surat,
-                "is_custom_personal": str(surat_req.kode_surat.kode_surat or "").upper().startswith("CUSTOM"),
-                "requester_role": surat_req.requester_role,
-                "jabatan_pemohon": ", ".join(getattr(requester, "jabatan_struktural", None) or []) if is_lecturer else "",
-                "nomor_surat": nomor_resmi,
-                "nama_surat": surat_req.kode_surat.nama_surat,
-                "nama_mahasiswa": requester_nama,
-                "nim": requester_id,
-                "program_studi": prodi_nama,
-                "fakultas": fakultas_nama,
-                "semester_aktif": getattr(requester, "semester_aktif", "") if requester else "",
-                "tahun_akademik": getattr(requester, "tahun_akademik", "") if requester else "",
-                "final_approved_content": effective_content,
-                "isi_surat": effective_content,
-                "payload": surat_req.payload_data or {},
-                "qr_verification_code": surat_req.qr_verification_code or nomor_resmi,
-                "nama_penandatangan": _resolve_signer(surat_req)[0],
-                "nip_penandatangan": _resolve_signer(surat_req)[1],
-                "jabatan_penandatangan": _resolve_signer(surat_req)[2],
-            }
-        )
+        _regenerate_official_pdf_for_request(surat_req)
     return target_pdf
 def _append_chat_feedback(surat_req: SuratRequest, text: str) -> None:
     try:
@@ -447,7 +464,6 @@ class SuratUploadSignatureAPIView(APIView):
 
     def post(self, request, pk: int):
         from .services.signature_storage import save_request_signature_file
-        from .services.pdf_generator_safe import generate_and_save_official_pdf
         surat_req = SuratRequest.objects.select_related(
             "student",
             "student__user",
@@ -482,32 +498,7 @@ class SuratUploadSignatureAPIView(APIView):
         pdata["_manual_signature_path"] = saved_path
         surat_req.payload_data = pdata
         surat_req.save(update_fields=["payload_data"])
-        st = surat_req.requester_profile
-        req_user = surat_req.requester_user
-        signer_nama, signer_nip, signer_jabatan = _resolve_signer(surat_req)
-        generate_and_save_official_pdf({
-            "id": surat_req.id,
-            "surat_request_id": surat_req.id,
-            "kode_surat": surat_req.kode_surat.kode_surat,
-            "is_custom_personal": is_custom,
-            "requester_role": surat_req.requester_role,
-            "jabatan_pemohon": ", ".join(getattr(st, "jabatan_struktural", None) or []) if surat_req.requester_role == "LECTURER" else "",
-            "nomor_surat": surat_req.nomor_surat_resmi or "-",
-            "nama_surat": pdata.get("judul_surat") or surat_req.kode_surat.nama_surat,
-            "nama_mahasiswa": getattr(req_user, "nama", "-"),
-            "nim": surat_req.requester_identifier or "-",
-            "program_studi": getattr(surat_req.requester_prodi, "nama_prodi", None) or "-",
-            "fakultas": getattr(surat_req.requester_fakultas, "nama_fakultas", None) or "-",
-            "semester_aktif": getattr(st, "semester_aktif", "-"),
-            "tahun_akademik": getattr(st, "tahun_akademik", "-"),
-            "final_approved_content": surat_req.final_approved_content or surat_req.ai_original_draft or "",
-            "isi_surat": surat_req.final_approved_content or surat_req.ai_original_draft or "",
-            "payload": pdata,
-            "qr_verification_code": surat_req.qr_verification_code or "-",
-            "nama_penandatangan": signer_nama,
-            "nip_penandatangan": signer_nip,
-            "jabatan_penandatangan": signer_jabatan,
-        })
+        _regenerate_official_pdf_for_request(surat_req)
         return Response(
             {
                 "status": "OK",
@@ -515,3 +506,71 @@ class SuratUploadSignatureAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class SuratSignatureModeAPIView(APIView):
+    authentication_classes = [CustomJWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _handle(self, request, pk: int):
+        surat_req = SuratRequest.objects.select_related(
+            "student",
+            "student__user",
+            "student__prodi",
+            "student__fakultas",
+            "requester_lecturer",
+            "requester_lecturer__user",
+            "requester_lecturer__prodi",
+            "requester_lecturer__fakultas",
+            "kode_surat",
+        ).filter(pk=pk).first()
+        if not surat_req:
+            return Response({"error": "Surat tidak ditemukan."}, status=status.HTTP_404_NOT_FOUND)
+        if not _user_owns_surat(request.user, surat_req):
+            return Response(
+                {"error": "Anda tidak memiliki izin untuk mengubah mode tanda tangan surat ini."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if _is_custom_surat(surat_req):
+            return Response(
+                {"error": "Mode barcode/TTD basah hanya berlaku untuk surat resmi kampus."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if surat_req.status not in (
+            SuratStatus.APPROVED,
+            SuratStatus.SENT,
+            SuratStatus.PRINTED,
+        ):
+            return Response(
+                {"error": "Surat resmi belum diterbitkan sehingga mode tanda tangan belum dapat diubah."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        raw_mode = str(request.data.get("signature_mode") or "").strip().lower()
+        if raw_mode not in ("barcode", "wet"):
+            return Response(
+                {"error": "Mode tanda tangan harus 'barcode' atau 'wet'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        pdata = dict(surat_req.payload_data or {})
+        pdata["_signature_mode"] = raw_mode
+        surat_req.payload_data = pdata
+        surat_req.save(update_fields=["payload_data"])
+        _regenerate_official_pdf_for_request(surat_req)
+        return Response(
+            {
+                "status": "OK",
+                "signature_mode": raw_mode,
+                "message": (
+                    "Mode tanda tangan diubah ke Barcode (QR Code)."
+                    if raw_mode == "barcode"
+                    else "Mode tanda tangan diubah ke Tanda Tangan Basah."
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, pk: int):
+        return self._handle(request, pk)
+
+    def patch(self, request, pk: int):
+        return self._handle(request, pk)

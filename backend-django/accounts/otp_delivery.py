@@ -80,9 +80,9 @@ def _send_via_brevo(recipient: str, code: str) -> None:
     sender_email = str(
         getattr(settings, "DEFAULT_FROM_EMAIL", "")
         or getattr(settings, "BREVO_SENDER_EMAIL", "")
-        or "no-reply@asura.local"
+        or "asura.uinsuka@gmail.com"
     ).strip()
-    sender_name = str(getattr(settings, "BREVO_SENDER_NAME", "ASURA") or "ASURA").strip()
+    sender_name = str(getattr(settings, "BREVO_SENDER_NAME", "ASURA UIN Sunan Kalijaga") or "ASURA UIN Sunan Kalijaga").strip()
 
     payload = json.dumps({
         "sender": {"name": sender_name, "email": sender_email},
