@@ -799,10 +799,55 @@ class ChatSessionMessageAPIView(APIView):
         )
 
         if surat_is_complete:
-            recent_user_msgs = list(
-                thread.messages.filter(sender="user").order_by("-created_at").values_list("message", flat=True)[:6]
+            # Isolasi konteks hanya untuk permohonan surat SAAT INI agar tidak tercampur dengan surat sebelumnya di thread yang sama
+            cutoff_dt = None
+            last_req = SuratRequest.objects.filter(chat_thread=thread).order_by("-created_at").first()
+            if last_req is not None:
+                cutoff_dt = last_req.created_at
+            last_boundary_msg = (
+                thread.messages.filter(sender="assistant")
+                .filter(
+                    Q(message__icontains="Surat Resmi Anda Telah Terbit")
+                    | Q(message__icontains="Surat Umum Anda Telah Selesai")
+                    | Q(slots_snapshot__event__in=[
+                        "SURAT_ISSUED",
+                        "SURAT_SUBMITTED",
+                        "ELIGIBILITY_DENIED",
+                        "SUBMISSION_REJECTED",
+                        "CAMPUS_ACCESS_DENIED",
+                    ])
+                )
+                .order_by("-created_at")
+                .first()
             )
-            prompt_ctx = "\n".join(reversed(recent_user_msgs)) or user_msg or f"Permohonan {intent}"
+            if last_boundary_msg is not None and (cutoff_dt is None or last_boundary_msg.created_at > cutoff_dt):
+                cutoff_dt = last_boundary_msg.created_at
+
+            msg_qs = thread.messages.filter(sender="user")
+            if cutoff_dt is not None:
+                msg_qs = msg_qs.filter(created_at__gt=cutoff_dt)
+            recent_user_msgs = list(msg_qs.order_by("-created_at").values_list("message", flat=True)[:6])
+            current_turn_text = "\n".join(reversed(recent_user_msgs)).strip()
+
+            slot_lines = [
+                f"- {k.replace('_', ' ').title()}: {v}"
+                for k, v in (slots or {}).items()
+                if v not in (None, "") and not str(k).startswith("_")
+            ]
+            surat_label_ctx = intent
+            try:
+                surat_label_ctx = SuratType.objects.get(kode_surat=intent).nama_surat
+            except SuratType.DoesNotExist:
+                pass
+            if not str(intent or "").upper().startswith("CUSTOM") and slot_lines:
+                prompt_ctx = (
+                    f"Jenis Surat: {surat_label_ctx}\n"
+                    f"Rincian Permohonan Saat Ini:\n" + "\n".join(slot_lines)
+                )
+                if current_turn_text:
+                    prompt_ctx += f"\nCatatan Pemohon (khusus surat ini):\n{current_turn_text}"
+            else:
+                prompt_ctx = current_turn_text or user_msg or f"Permohonan {surat_label_ctx}"
             surat_req, err_resp = _submit_surat_request_for_user(
                 user=request.user,
                 kode_surat_str=intent,

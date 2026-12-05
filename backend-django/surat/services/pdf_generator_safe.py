@@ -55,6 +55,90 @@ def _format_nip_uin(nip: str) -> str:
     return str(nip or "-").strip() or "-"
 
 
+_BULAN_ID = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+]
+_ENG_TO_ID_MONTHS = {
+    "January": "Januari",
+    "February": "Februari",
+    "March": "Maret",
+    "April": "April",
+    "May": "Mei",
+    "June": "Juni",
+    "July": "Juli",
+    "August": "Agustus",
+    "September": "September",
+    "October": "Oktober",
+    "November": "November",
+    "December": "Desember",
+}
+
+
+def _localize_tanggal_id(raw_date: str) -> str:
+    txt = str(raw_date or "").strip()
+    if not txt:
+        return txt
+    m_iso = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", txt)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        if 1 <= mo <= 12:
+            return f"{d:02d} {_BULAN_ID[mo - 1]} {y}"
+    for en, idn in _ENG_TO_ID_MONTHS.items():
+        txt = re.sub(rf"\b{en}\b", idn, txt, flags=re.IGNORECASE)
+    return txt
+
+
+def _build_safe_official_fallback_body(
+    kode_surat: str,
+    nama_surat: str,
+    fakultas_clean: str,
+    prodi_mhs: str,
+    payload: Dict[str, Any],
+) -> str:
+    kode = str(kode_surat or "").upper()
+    instansi = str(
+        payload.get("instansi_tujuan")
+        or payload.get("nama_instansi_tujuan")
+        or payload.get("tujuan")
+        or "Instansi Tujuan"
+    ).strip()
+    posisi = str(payload.get("posisi_magang") or payload.get("posisi_dilamar") or "").strip()
+    keperluan = str(payload.get("keperluan_surat") or payload.get("keperluan") or "").strip()
+    judul = str(payload.get("judul_penelitian") or payload.get("judul_skripsi") or "").strip()
+    t_mulai = _localize_tanggal_id(payload.get("tanggal_mulai") or "")
+    t_selesai = _localize_tanggal_id(payload.get("tanggal_selesai") or "")
+    periode_str = f" pada periode {t_mulai} sampai dengan {t_selesai}" if (t_mulai and t_selesai) else (f" mulai {t_mulai}" if t_mulai else "")
+
+    if kode in ("SI-MAG", "SI-PKL"):
+        kegiatan = "Praktik Kerja Lapangan (PKL)" if kode == "SI-PKL" else "Magang"
+        posisi_str = f" pada posisi/bidang {posisi}" if posisi else ""
+        return (
+            f"Dengan hormat, dalam rangka menunjang pelaksanaan kegiatan {kegiatan} serta pengembangan kompetensi mahasiswa "
+            f"Program Studi {prodi_mhs}, Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta, "
+            f"kami memohon kesediaan Bapak/Ibu untuk berkenan menerima dan memberikan izin pelaksanaan {kegiatan} di {instansi}"
+            f"{posisi_str}{periode_str} bagi mahasiswa kami dengan data sebagai berikut:"
+        )
+    if kode in ("SI-PTA", "SR-PNL", "SI-SP", "SI-TL", "SI-PMK"):
+        topik_str = f' dengan topik/judul "{judul}"' if judul else ""
+        return (
+            f"Dengan hormat, dalam rangka pelaksanaan kegiatan akademik mahasiswa Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta, kami memohon kesediaan Bapak/Ibu "
+            f"untuk memberikan izin kegiatan di {instansi}{topik_str}{periode_str} bagi mahasiswa kami berikut ini:"
+        )
+    if kode.startswith("SK-"):
+        kep_str = f" untuk keperluan {keperluan}" if keperluan else ""
+        return (
+            f"Mahasiswa tersebut di atas benar-benar tercatat sebagai mahasiswa pada Program Studi {prodi_mhs}, "
+            f"Fakultas {fakultas_clean} Universitas Islam Negeri Sunan Kalijaga Yogyakarta. "
+            f"Surat keterangan ini diterbitkan{kep_str} sesuai dengan data akademik yang berlaku."
+        )
+    return (
+        f"Dengan hormat, bersama ini kami sampaikan permohonan {nama_surat} dari Fakultas {fakultas_clean} "
+        f"Universitas Islam Negeri Sunan Kalijaga Yogyakarta untuk mahasiswa kami dengan identitas sebagaimana tercantum di bawah ini."
+    )
+
+
 def clean_letter_body_text(raw_isi: str, is_custom: bool = False) -> str:
     text = str(raw_isi or "").replace("`", "").strip()
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text).replace("*", "")
@@ -75,7 +159,7 @@ def clean_letter_body_text(raw_isi: str, is_custom: bool = False) -> str:
         if not p:
             continue
         if re.match(
-            r"^(Nomor\s*:|Lamp\.?\s*:|Hal\s*:|Perihal\s*:|Yogyakarta,\s*\d+|Ass?alamu'?alaikum|Wass?alamu'?alaikum|Demikian(lah)?\s+surat|Atas\s+perhatian\s+dan\s+kerja\s*samanya|KEMENTERIAN\s+AGAMA|UNIVERSITAS\s+ISLAM\s+NEGERI|FAKULTAS\s+)",
+            r"^(Nomor\s*:|Lamp\.?\s*:|Hal\s*:|Perihal\s*:|Kepada\s*:|Yth\.?\s+|di\s+Tempat|Yogyakarta,\s*\d+|Ass?alamu'?alaikum|Wass?alamu'?alaikum|Demikian(lah)?\s+surat|Atas\s+perhatian\s+dan\s+kerja\s*samanya|Selamat\s+Membaca|Hormat\s+(saya|kami)|Mahkun\s+Student|KEMENTERIAN\s+AGAMA|UNIVERSITAS\s+ISLAM\s+NEGERI|FAKULTAS\s+)",
             p,
             flags=re.IGNORECASE,
         ):
@@ -159,12 +243,37 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
         or ""
     ).strip()
     alamat_tujuan = str(payload.get("alamat_instansi") or payload.get("alamat_tujuan") or "Tempat").strip()
-    _bulan = [
-        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
-    ]
     _now = timezone.localtime(timezone.now()) if timezone.is_aware(timezone.now()) else timezone.now()
-    tanggal_surat = str(context_data.get("tanggal_surat") or f"{_now.day:02d} {_bulan[_now.month - 1]} {_now.year}")
+    tanggal_surat = _localize_tanggal_id(
+        str(context_data.get("tanggal_surat") or f"{_now.day:02d} {_BULAN_ID[_now.month - 1]} {_now.year}")
+    )
+
+    if not is_custom:
+        low_isi = isi_clean.lower()
+        is_bad_official_draft = (
+            not isi_clean
+            or "mahkun student" in low_isi
+            or "selamat membaca" in low_isi
+            or "ini adalah surat" in low_isi
+            or "yang ditulis oleh" in low_isi
+            or "saya menyusun permohonan" in low_isi
+            or (kode_surat.startswith(("SI-", "SR-")) and "surat keterangan masih kuliah" in low_isi)
+            or (kode_surat.startswith(("SI-", "SR-")) and re.search(r"\b(rekomendasi saya|saya aktif dalam jadwal|status akademik saya)\b", low_isi))
+        )
+        if is_bad_official_draft:
+            isi_clean = _build_safe_official_fallback_body(
+                kode_surat=kode_surat,
+                nama_surat=nama_surat,
+                fakultas_clean=fakultas_clean,
+                prodi_mhs=prodi_mhs,
+                payload=payload,
+            )
+        else:
+            cleaned_lines = [
+                ln for ln in isi_clean.splitlines()
+                if ln.strip().lower() != nama_mhs.strip().lower()
+            ]
+            isi_clean = "\n".join(cleaned_lines).strip()
     kota_surat = str(context_data.get("kota_surat") or os.environ.get("UNIVERSITY_CITY", "Yogyakarta"))
 
     sig_local_path, sig_data_uri = resolve_signature_path_and_uri(
@@ -306,11 +415,17 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
         else:
             hal_clean = re.sub(r"^Surat\s+", "", nama_surat, flags=re.IGNORECASE).strip() or nama_surat
             yth_target = re.sub(r"^(?:kepada\s+)?yth\.?\s*", "", tujuan_surat or "Pimpinan Instansi Tujuan", flags=re.IGNORECASE).strip()
-            waktu_line = ""
+            extra_rows = ""
+            posisi_val = str(payload.get("posisi_magang") or payload.get("posisi_dilamar") or "").strip()
+            if posisi_val and kode_surat in ("SI-MAG", "SI-PKL"):
+                extra_rows += f"<tr><td style='padding: 2px 0;'>Posisi / Bidang</td><td>:</td><td>{posisi_val}</td></tr>"
             if payload.get("tanggal_mulai") and payload.get("tanggal_selesai"):
-                waktu_line = f"<tr><td style='padding: 2px 0;'>Waktu</td><td>:</td><td>{payload.get('tanggal_mulai')} s.d. {payload.get('tanggal_selesai')}</td></tr>"
+                t1 = _localize_tanggal_id(payload.get("tanggal_mulai"))
+                t2 = _localize_tanggal_id(payload.get("tanggal_selesai"))
+                extra_rows += f"<tr><td style='padding: 2px 0;'>Waktu</td><td>:</td><td>{t1} s.d. {t2}</td></tr>"
             elif payload.get("tanggal_mulai"):
-                waktu_line = f"<tr><td style='padding: 2px 0;'>Tanggal</td><td>:</td><td>{payload.get('tanggal_mulai')}</td></tr>"
+                extra_rows += f"<tr><td style='padding: 2px 0;'>Tanggal</td><td>:</td><td>{_localize_tanggal_id(payload.get('tanggal_mulai'))}</td></tr>"
+            waktu_line = extra_rows
             body_section = f"""
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 11pt;">
               <tr><td style="width: 68px; padding: 1.5px 0;">Nomor</td><td style="width: 12px;">:</td><td>{nomor_surat}</td></tr>
@@ -358,7 +473,7 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
 <style>
   @page {{
     size: A4;
-    margin: 1.8cm 2.1cm 2.2cm 2.1cm;
+    margin: 1.5cm 2.0cm 2.0cm 2.0cm;
     @frame footer_frame {{
       -pdf-frame-content: uin_footer;
       left: 2.1cm;

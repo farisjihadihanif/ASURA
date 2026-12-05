@@ -315,7 +315,14 @@ class SuratExecutionTools:
             "ai_original_draft": surat_request.ai_original_draft or "",
             "isi_surat": resolved_content,
             "tanggal_terbit": timezone.now(),
-            "tanggal_surat": timezone.now().strftime("%d %B %Y"),
+            "tanggal_surat": (
+                lambda _dt: f"{_dt.day:02d} "
+                + [
+                    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+                    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+                ][_dt.month - 1]
+                + f" {_dt.year}"
+            )(timezone.localtime(timezone.now()) if timezone.is_aware(timezone.now()) else timezone.now()),
             "kota_surat": kota_surat,
             "signer": effective_signer,
             "signer_nama": signer_nama,

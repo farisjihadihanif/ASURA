@@ -247,7 +247,7 @@ export default function AdminDashboardPage() {
       matchesSearch(query, r.requester_name, r.requester_id, r.nama_surat, r.kode_surat, r.nomor_surat, r.status, r.lifecycle_status, formatDate(r.created_at)),
   );
 
-  const isDummySeedAccount = (i: AdminRegistrationItem) =>
+  const isDummySeedAccount = (i: RegistrationRow) =>
     i.account_origin === "SEED_IMPORT" && !i.can_login && i.role !== "ADMIN";
   const dummyCount = registrations.filter(isDummySeedAccount).length;
   const loginReadyCount = registrations.filter((i) => i.can_login).length;

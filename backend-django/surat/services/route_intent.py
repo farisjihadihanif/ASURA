@@ -43,11 +43,30 @@ def _fallback_local_route(cleaned_msg: str) -> IntentRouterOutput:
             category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
             explanation_or_response="Halo! Saya ASURA. Silakan sebutkan jenis surat yang ingin Anda buat beserta detail keperluannya.",
         )
-    kode = detect_intent_dynamically(cleaned_msg) or "CUSTOM-UMUM"
+    kode = detect_intent_dynamically(cleaned_msg)
+    if kode:
+        return IntentRouterOutput(
+            category=IntentCategoryEnum.OFFICIAL_LETTER,
+            kode_surat=kode,
+            extracted_items=[ExtractedSlotItem(key="judul_surat", value=cleaned_msg[:120])],
+        )
+    if any(
+        w in lower
+        for w in (
+            "buatkan", "bikinkan", "buat surat", "bikin surat", "ingin membuat",
+            "mau buat", "mau bikin", "butuh surat", "ajukan surat", "surat izin",
+            "surat pernyataan", "surat keterangan", "surat permohonan", "surat pengantar",
+            "surat kuasa", "surat rekomendasi", "surat dispensasi", "surat lamaran",
+        )
+    ):
+        return IntentRouterOutput(
+            category=IntentCategoryEnum.OFFICIAL_LETTER,
+            kode_surat="CUSTOM-UMUM",
+            extracted_items=[ExtractedSlotItem(key="judul_surat", value=cleaned_msg[:120])],
+        )
     return IntentRouterOutput(
-        category=IntentCategoryEnum.OFFICIAL_LETTER,
-        kode_surat=kode,
-        extracted_items=[ExtractedSlotItem(key="judul_surat", value=cleaned_msg[:120])],
+        category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
+        kode_surat=None,
     )
 def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = None) -> IntentRouterOutput:
     ensure_campus_surat_types()
@@ -79,6 +98,28 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
                 category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
                 kode_surat=None,
             )
+        if any(
+            c in low_msg
+            for c in (
+                "jadi nyatu",
+                "nyatu",
+                "nyampur",
+                "tercampur",
+                "jangan disatu",
+                "disatuin",
+                "surat sebelumnya",
+                "suratku sebelumnya",
+                "suratku sblmnya",
+                "kenapa surat",
+                "kok suratnya",
+                "isi suratnya salah",
+                "isi suratnya ngaco",
+            )
+        ):
+            return IntentRouterOutput(
+                category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
+                kode_surat=None,
+            )
         fast_kode = detect_intent_dynamically(cleaned_msg)
         if fast_kode and not str(fast_kode).upper().startswith("CUSTOM"):
             return IntentRouterOutput(
@@ -96,7 +137,7 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
     try:
         model_name = getattr(settings, "GEMINI_MODEL_NAME", "gemini-2.5-flash")
         prompt = f"""Klasifikasikan pesan pengguna berikut ke salah satu kategori `category`:
-- "GREETING_OR_CHITCHAT": jika pengguna menyapa atau bertanya hal umum (mis. menanyakan daftar surat apa saja yang bisa dibuat, cara pakai ASURA, dll.) — set `kode_surat` menjadi null.
+- "GREETING_OR_CHITCHAT": jika pengguna menyapa, bertanya hal umum (daftar surat, cara pakai ASURA), atau menyampaikan keluhan/komentar/pertanyaan atas surat yang baru dibuat tanpa menyebut jenis surat baru yang spesifik — set `kode_surat` menjadi null.
 - "OFFICIAL_LETTER": jika pengguna benar-benar meminta dibuatkan surat tertentu. Pilih kode dari Katalog Surat, atau gunakan "CUSTOM-UMUM" (dan isi key "judul_surat") jika suratnya di luar daftar spesifik.
 - "AMBIGUOUS": jika permintaan surat masih samar dan ada beberapa kemungkinan kode.
 - "OUT_OF_CONTEXT": jika sama sekali tidak berkaitan dengan persuratan.
