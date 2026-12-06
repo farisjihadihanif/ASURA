@@ -399,6 +399,13 @@ export default function AccountSettingsPage() {
               </span>
             </div>
 
+            {user.profile.sia_synced === false && (
+              <div className="mt-4 rounded-2xl border border-amber-300/60 bg-amber-50/80 px-4 py-3 text-xs leading-relaxed text-[#574c46]">
+                <strong className="text-[#27211e]">Data perkiraan ASURA.</strong> Angka di bawah belum diambil dari SIA.
+                Klik <em>Sinkronkan Data SIA</em> agar semester, IPK, UKT, dan beasiswa sesuai data asli.
+              </div>
+            )}
+
             <dl className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-2xl border border-[#d76b3e]/15 bg-white/70 px-4 py-3">
                 <dt className="text-[0.68rem] font-bold uppercase tracking-wider text-[#76685f]">NIM · Prodi</dt>

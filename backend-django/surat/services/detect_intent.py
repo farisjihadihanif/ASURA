@@ -14,6 +14,9 @@ STOP_WORDS = {
 
 # Tepat 13 jenis surat resmi autosurat.uin-suka.ac.id + CUSTOM-SAKIT
 EXPLICIT_PHRASE_MAPPINGS = [
+    # Izin pribadi (tidak hadir/ikut kegiatan) = surat umum, bukan surat kampus resmi.
+    (r'\b(izin|ijin|permohonan\s+izin)\s+(untuk\s+)?(tidak|gak|ga|nggak)\s+(hadir|masuk|ikut|mengikuti|berangkat)\b', 'CUSTOM-UMUM'),
+    (r'\b(tidak|gak|ga|nggak)\s+(bisa\s+)?(hadir|masuk|ikut|mengikuti)\s+(kuliah|kelas|perkuliahan|mata\s+kuliah|praktikum|rapat)\b', 'CUSTOM-UMUM'),
     (r'\b(masih\s+kuliah|aktif\s+kuliah|kuliah\s+aktif|keterangan\s+aktif|surat\s+aktif|mahasiswa\s+aktif|status\s+aktif)\b', 'SK-MK'),
     (r'\b(berkelakuan\s+baik)\b', 'SK-BB'),
     (r'\b(habis\s+teori)\b', 'SK-HT'),
@@ -49,6 +52,17 @@ def detect_intent_dynamically(user_message: str) -> Optional[str]:
             return kode
 
     user_tokens = set(re.findall(r'\b\w+\b', message_lower))
+    _req_verbs = {
+        "buat", "buatkan", "bikin", "bikinkan", "ajukan", "mengajukan", "minta",
+        "butuh", "perlu", "mau", "ingin", "pengen", "pengin", "tolong", "mohon",
+    }
+    _complaint = {
+        "kenapa", "knp", "mengapa", "kok", "lawak", "salah", "bohong", "gimana",
+        "bagaimana", "apakah", "bisakah",
+    }
+    # Pertanyaan/keluhan tanpa kata kerja permintaan bukan permintaan surat: jangan ditebak lewat kemiripan kata.
+    if (("?" in message_lower) or (user_tokens & _complaint)) and not (user_tokens & _req_verbs):
+        return None
     best_surat = None
     best_score = 0
     for surat in surat_types:
@@ -69,6 +83,22 @@ def detect_intent_dynamically(user_message: str) -> Optional[str]:
     if user_tokens.intersection(question_words):
         return None
 
-    if "surat" in user_tokens and len(user_tokens) >= 3 and "CUSTOM-UMUM" in available_kodes:
+    # Fallback Surat Umum hanya untuk permintaan nyata. Pertanyaan/keluhan ("kenapa kamu bilang...?") bukan permintaan.
+    request_verbs = {
+        "buat", "buatkan", "bikin", "bikinkan", "ajukan", "mengajukan", "minta",
+        "butuh", "perlu", "mau", "ingin", "pengen", "pengin", "tolong", "mohon",
+    }
+    complaint_words = {
+        "kenapa", "knp", "mengapa", "kok", "lawak", "salah", "bohong", "gimana",
+        "bagaimana", "apakah", "bisakah", "bisa", "ga", "gak", "nggak", "tidak",
+    }
+    is_question = "?" in message_lower or bool(user_tokens & complaint_words)
+    if (
+        "surat" in user_tokens
+        and len(user_tokens) >= 3
+        and bool(user_tokens & request_verbs)
+        and not is_question
+        and "CUSTOM-UMUM" in available_kodes
+    ):
         return "CUSTOM-UMUM"
     return None

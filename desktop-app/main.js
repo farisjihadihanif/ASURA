@@ -413,11 +413,18 @@ async function resolveTargetPrinter(preferredDeviceName = "") {
   }
   const isVirtualName = (n) =>
     /pdf|xps|onenote|fax|webex|document writer|print to|snagit|cutepdf|bullzip|anydesk/i.test(n || "");
+  // Windows: bit 0x80 = offline, 0x1000 = tidak tersedia. Printer seperti itu dianggap tidak tersambung.
+  const isOffline = (p) => (Number(p.status) & (0x80 | 0x1000)) !== 0;
   const physicalPrinters = printers.filter(
-    (printer) => !isVirtualName(printer.name),
+    (printer) => !isVirtualName(printer.name) && !isOffline(printer),
   );
   if (preferredDeviceName) {
-    const exact = printers.find((p) => p.name === preferredDeviceName);
+    const exact = printers.find(
+      (p) =>
+        p.name === preferredDeviceName &&
+        !isVirtualName(p.name) &&
+        !isOffline(p),
+    );
     if (exact)
       return {
         name: exact.name,

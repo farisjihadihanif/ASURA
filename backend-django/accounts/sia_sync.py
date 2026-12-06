@@ -25,6 +25,7 @@ from urllib.parse import urljoin
 import requests
 from django.core.cache import cache
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -565,6 +566,7 @@ def execute_sia_sync_for_user(
         student.status_beasiswa_aktif = bool(bea_aktif)
         student.nama_beasiswa_aktif = bea_nama
         student.status_krs_skripsi = bool(krs_data.get("status_krs_skripsi", False))
+        student.sia_synced_at = timezone.now()
         if krs_data.get("krs_courses"):
             student.krs_aktif_json = json.dumps(krs_data["krs_courses"], ensure_ascii=False)
             update_fields.append("krs_aktif_json")
@@ -575,6 +577,7 @@ def execute_sia_sync_for_user(
             "status_beasiswa_aktif",
             "nama_beasiswa_aktif",
             "status_krs_skripsi",
+            "sia_synced_at",
         ])
 
         prodi_raw = ip_data.get("prodi_raw") or ""

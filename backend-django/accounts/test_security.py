@@ -81,8 +81,13 @@ class MePayloadSiaFlagTests(_TC):
         stu = Student.objects.create(
             nim="23100000001", user=user, fakultas=fak, prodi=prodi, tahun_akademik="2026/2027", tahun_masuk=2023
         )
+        # Data perkiraan bawaan ASURA (IPK/SKS terisi) tetap dianggap BELUM sinkron.
+        stu.ipk_kumulatif = 3.72
+        stu.total_sks_lulus = 114
+        stu.save()
         self.assertFalse(_build_me_payload(user)["profile"]["sia_synced"])
-        stu.ipk_kumulatif = 3.5
-        stu.total_sks_lulus = 100
+        from django.utils import timezone
+
+        stu.sia_synced_at = timezone.now()
         stu.save()
         self.assertTrue(_build_me_payload(user)["profile"]["sia_synced"])

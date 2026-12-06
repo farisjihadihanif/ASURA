@@ -107,6 +107,8 @@ class Student(models.Model):
     krs_aktif_json = models.TextField(null=True, blank=True)
     status_krs_skripsi = models.BooleanField(default=False)
     judul_skripsi_acc = models.TextField(null=True, blank=True)
+    # Terisi saat data akademik berhasil ditarik dari SIA; null = masih data perkiraan ASURA.
+    sia_synced_at = models.DateTimeField(null=True, blank=True)
     
     dosen_pembimbing_akademik = models.ForeignKey(Lecturer, on_delete=models.SET_NULL, null=True, blank=True, related_name='pa_students')
     dosen_pembimbing_skripsi = models.ForeignKey(Lecturer, on_delete=models.SET_NULL, null=True, blank=True, related_name='skripsi_students')

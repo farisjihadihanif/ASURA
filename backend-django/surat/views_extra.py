@@ -503,6 +503,16 @@ class SuratDeliverEmailAPIView(APIView):
             f"atas nama {requester_nama}{id_part}.\n\n"
             f"Terima kasih,\nASURA - Auto Surat Reasoning Agent"
         )
+        if _is_custom_surat(surat_req):
+            judul = str((surat_req.payload_data or {}).get("judul_surat") or "").strip()
+            if judul.lower().startswith("surat "):
+                judul = judul[6:].strip()
+            if judul:
+                body = (
+                    "Yth. Penerima,\n\n"
+                    f"Berikut kami lampirkan dokumen Surat {judul}\n\n"
+                    "Terima kasih,\nASURA - Auto Surat Reasoning Agent"
+                )
         # Surat resmi kampus dikirim atas nama ASURA; surat mandiri dikirim atas nama pembuat surat (Reply-To ke emailnya).
         sender_name = None
         reply_to = None

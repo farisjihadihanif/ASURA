@@ -97,3 +97,27 @@ class ChatSlotFlowTests(TestCase):
         )
         self.assertNotIn("Perhatian: Sesi saat ini", reply)
         self.assertTrue(session["slots"].get("keperluan_surat"))
+
+
+class PersonalAbsenceIntentTests(TestCase):
+    def test_izin_tidak_ikut_kuliah_is_custom(self):
+        from surat.services.detect_intent import detect_intent_dynamically
+
+        ensure_campus_surat_types()
+        msg = "mau buat surat izin tidak mengikuti perkuliahan mata kuliah Perancangan Komputasi Interaktif ke Pak Agung"
+        self.assertEqual(detect_intent_dynamically(msg), "CUSTOM-UMUM")
+
+
+class ComplaintNotIntentTests(TestCase):
+    def test_complaint_is_not_a_letter_request(self):
+        from surat.services.detect_intent import detect_intent_dynamically
+
+        ensure_campus_surat_types()
+        self.assertIsNone(detect_intent_dynamically("trs tadi knpa kamu bilang aku bisa buat smua surat kampus lawak bgt"))
+        self.assertIsNone(detect_intent_dynamically("kenapa surat saya tidak bisa dibuat?"))
+
+    def test_real_request_still_custom(self):
+        from surat.services.detect_intent import detect_intent_dynamically
+
+        ensure_campus_surat_types()
+        self.assertEqual(detect_intent_dynamically("tolong buatkan surat pernyataan untuk bank"), "CUSTOM-UMUM")

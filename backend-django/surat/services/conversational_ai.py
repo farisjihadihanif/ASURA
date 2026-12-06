@@ -176,7 +176,9 @@ def generate_conversational_reply(
             "2. DILARANG menggunakan emoji atau emotikon.\n"
             "3. DILARANG menampilkan kode internal surat dalam tanda kurung atau singkatan kode sistem (seperti SK-MK, SI-MAG, SI-PKL, CUSTOM-UMUM) kepada pengguna; selalu sebutkan nama surat lengkapnya saja.\n"
             "4. Jelaskan dengan jujur jenis surat non-kampus/custom apa saja yang bisa langsung dibuat sekarang, dan sebutkan singkat bahwa surat resmi kampus memerlukan akun mahasiswa UIN terverifikasi.\n"
-            "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat, mengarang nama penandatangan, atau mengklaim surat sudah terbit jika status database belum APPROVED."
+            "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat, mengarang nama penandatangan, atau mengklaim surat sudah terbit jika status database belum APPROVED.\n"
+            "6. DILARANG menulis isi/draf surat lengkap, contoh surat, atau template bertanda kurung siku seperti [Nama Lengkap] atau [Tanggal] di dalam obrolan. Draf surat disusun otomatis oleh sistem setelah data terkumpul.\n"
+            "7. Jika pengguna ingin dibuatkan surat, bertindaklah sebagai agen: simpulkan sebanyak mungkin dari pesannya, lalu tanyakan HANYA satu atau dua detail yang masih kurang (misalnya nama penerima, tanggal, atau alasan) dengan kalimat ramah dan spesifik. Jika pengguna kebingungan atau bertanya balik, jawab singkat dan arahkan kembali ke detail yang dibutuhkan.\n"
         )
     else:
         system_instruction = (

@@ -85,6 +85,7 @@ export const StudentChatPage: React.FC = () => {
   const [inputText, setInputText] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
+  const [loadingThread, setLoadingThread] = useState(false);
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [persistentError, setPersistentError] = useState("");
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
@@ -182,6 +183,7 @@ export const StudentChatPage: React.FC = () => {
     await loadThreadsOnly();
   }, [loadThreadsOnly]);
   const loadThreadDetail = useCallback(async (tid: string) => {
+    setLoadingThread(true);
     try {
       const detail = await suratService.getChatSession(tid);
       setActiveThreadId(detail.thread_id);
@@ -194,6 +196,8 @@ export const StudentChatPage: React.FC = () => {
       setLatestRequest(detail.latest_surat_request || null);
     } catch {
       // Thread tidak ditemukan
+    } finally {
+      setLoadingThread(false);
     }
   }, []);
   // Katalog jenis surat statis: cukup dimuat 1 kali saat halaman dibuka
@@ -526,7 +530,12 @@ export const StudentChatPage: React.FC = () => {
         </header>
         <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
           <div className="max-w-3xl mx-auto space-y-5">
-            {messages.length === 0 ? (
+            {messages.length === 0 && loadingThread && threadId ? (
+              <div className="py-24 text-center space-y-3" role="status" aria-live="polite">
+                <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-[#eadfd7] border-t-[#d76b3e]" />
+                <p className="text-sm text-[#76685f]">Memuat percakapan…</p>
+              </div>
+            ) : messages.length === 0 ? (
               <div className="py-14 text-center space-y-5">
                 <div className="w-16 h-16 rounded-2xl bg-[#fbf5f0] border border-[#eadfd7] mx-auto flex items-center justify-center p-2 shadow-xs">
                   <img
