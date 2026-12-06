@@ -411,7 +411,8 @@ async function resolveTargetPrinter(preferredDeviceName = "") {
   if (!Array.isArray(printers) || printers.length === 0) {
     return { name: "", isVirtual: false, hasAnyPrinter: false };
   }
-  const isVirtualName = (n) => /pdf|xps|onenote|fax|webex/i.test(n || "");
+  const isVirtualName = (n) =>
+    /pdf|xps|onenote|fax|webex|document writer|print to|snagit|cutepdf|bullzip|anydesk/i.test(n || "");
   const physicalPrinters = printers.filter(
     (printer) => !isVirtualName(printer.name),
   );
@@ -437,12 +438,9 @@ async function resolveTargetPrinter(preferredDeviceName = "") {
       isVirtual: false,
       hasAnyPrinter: true,
     };
-  const anyDefault = printers.find((p) => p.isDefault) || printers[0];
-  return {
-    name: anyDefault ? anyDefault.name : "",
-    isVirtual: true,
-    hasAnyPrinter: true,
-  };
+  // Hanya printer virtual (Microsoft Print to PDF, XPS, OneNote, dll) = tidak ada printer fisik terdeteksi.
+  // Pengguna diarahkan memakai tombol Unduh PDF, bukan dialog cetak ke printer virtual.
+  return { name: "", isVirtual: true, hasAnyPrinter: false };
 }
 async function createTempHtmlFile(htmlContent, prefix = "asura-print") {
   const tmpFile = path.join(
