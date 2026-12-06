@@ -30,11 +30,14 @@ urlpatterns = [
     path('accounts/', include('accounts.urls')),  
     path('api/surat/', include('surat.urls')),
     path('api/accounts/', include('accounts.urls')),
-    path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
-    
-    # 2. Tampilan Swagger UI (Interaktif untuk Frontend)
-    path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
-    
-    # 3. (Opsional) Tampilan alternatif Redoc
-    path('api/redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
+
 ]
+
+# Dokumentasi API hanya aktif bila ENABLE_API_DOCS=true (default: hanya saat DEBUG).
+from django.conf import settings as _settings
+if getattr(_settings, 'ENABLE_API_DOCS', False):
+    urlpatterns += [
+        path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
+        path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
+        path('api/redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
+    ]

@@ -23,12 +23,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or os.environ.get('DjANGO_SECRET_KEY', 'django-insecure-autosurat-dev-secret-key-9988776655')
 DEBUG = os.environ.get('DEBUG', 'False').lower() == 'true'
+_RUNNING_TESTS = "test" in sys.argv or "pytest" in sys.modules
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or os.environ.get('DjANGO_SECRET_KEY')
+if not SECRET_KEY:
+    if DEBUG or _RUNNING_TESTS:
+        SECRET_KEY = 'django-insecure-dev-only-not-for-production'
+    else:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY wajib diatur di environment produksi.")
 ALLOWED_HOSTS = [
     host.strip() for host in os.environ.get(
         'ALLOWED_HOSTS',
-        'localhost,127.0.0.1,auto-surat-backend-1.onrender.com,auto-surat-backend.onrender.com'
+        'localhost,127.0.0.1,asura-backend-pzi0.onrender.com,auto-surat-backend-1.onrender.com,auto-surat-backend.onrender.com'
     ).split(',') if host.strip()
 ]
 # Application definition
@@ -179,6 +186,16 @@ CORS_ALLOWED_ORIGINS = [
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+SECURE_HSTS_SECONDS = 0 if DEBUG else 2592000
+# Batas unggahan: cegah pemakaian memori berlebih (lampiran chat dibatasi lagi di view).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 12 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
+# Jumlah proxy tepercaya di depan aplikasi (Render = 1). Dipakai untuk membaca IP klien asli.
+TRUSTED_PROXY_COUNT = int(os.environ.get('TRUSTED_PROXY_COUNT', '1') or 1)
+ENABLE_API_DOCS = os.environ.get('ENABLE_API_DOCS', 'true' if DEBUG else 'false').lower() == 'true'
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 CSRF_TRUSTED_ORIGINS = [
@@ -194,7 +211,10 @@ CLOUDINARY_STORAGE = {
 }
 
 # Gunakan Cloudinary sebagai media storage default (untuk upload file/gambar pengguna)
-DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
+STORAGES = {
+    'default': {'BACKEND': 'cloudinary_storage.storage.MediaCloudinaryStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
 
 AUTHENTICATION_BACKENDS = [
     'accounts.backends.CustomUserAuthBackend',
@@ -203,8 +223,8 @@ AUTHENTICATION_BACKENDS = [
 # Konfigurasi tambahan untuk SimpleJWT (opsional tapi disarankan)
 from datetime import timedelta
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=1),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=14),
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
@@ -213,6 +233,8 @@ REST_FRAMEWORK = {
         'accounts.authentication.CustomJWTAuthentication',
     ),
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'DEFAULT_PERMISSION_CLASSES': ('rest_framework.permissions.IsAuthenticated',),
+    'NUM_PROXIES': TRUSTED_PROXY_COUNT,
 }
 
 SPECTACULAR_SETTINGS = {
@@ -269,7 +291,7 @@ DEFAULT_FROM_EMAIL = _load_live_env_var('DEFAULT_FROM_EMAIL', 'asura.uinsuka@gma
 BREVO_SENDER_EMAIL = _load_live_env_var('BREVO_SENDER_EMAIL', DEFAULT_FROM_EMAIL)
 BREVO_SENDER_NAME = _load_live_env_var('BREVO_SENDER_NAME', 'ASURA UIN Sunan Kalijaga')
 TELEGRAM_BOT_TOKEN = _load_live_env_var('TELEGRAM_BOT_TOKEN')
-PUBLIC_VERIFY_BASE_URL = _load_live_env_var('PUBLIC_VERIFY_BASE_URL', 'https://auto-surat-backend.onrender.com').rstrip('/')
+PUBLIC_VERIFY_BASE_URL = _load_live_env_var('PUBLIC_VERIFY_BASE_URL', 'https://asura-backend-pzi0.onrender.com').rstrip('/')
 GOOGLE_OAUTH_CLIENT_ID = _load_live_env_var("GOOGLE_OAUTH_CLIENT_ID")
 GOOGLE_OAUTH_CLIENT_SECRET = _load_live_env_var("GOOGLE_OAUTH_CLIENT_SECRET")
 GOOGLE_OAUTH_REDIRECT_URI = _load_live_env_var(
