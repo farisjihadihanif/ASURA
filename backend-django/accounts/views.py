@@ -13,6 +13,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .account_deletion import AccountDeletionError, SELF_DELETE_CONFIRMATION, permanently_delete_account
 from .authentication import CustomJWTAuthentication
 from .models import AdminAuditEvent, Lecturer, Student, User
+from .netutils import fingerprint, get_client_ip, hit
 from .provenance import is_unusable_password
 from .serializers import (
     GetMeResponseSerializer,
@@ -122,9 +123,26 @@ class LoginAPIView(APIView):
         identifier = serializer.validated_data["identifier"]
         password = serializer.validated_data["password"]
 
+        client_ip = get_client_ip(request)
+        norm_identifier = str(identifier).strip().lower()
+        k_pair = f"asura:login-fail:pair:{fingerprint(client_ip + '|' + norm_identifier)}"
+        k_ip = f"asura:login-fail:ip:{fingerprint(client_ip)}"
+        k_id = f"asura:login-fail:id:{fingerprint(norm_identifier)}"
+        if cache.get(k_pair, 0) >= 8 or cache.get(k_ip, 0) >= 40 or cache.get(k_id, 0) >= 60:
+            return Response(
+                {
+                    "status": "error",
+                    "message": "Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit.",
+                    "errors": {"non_field_errors": ["Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit."]},
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         user_obj = authenticate(username=identifier, password=password)
 
         if user_obj is None:
+            for _k in (k_pair, k_ip, k_id):
+                hit(_k, 900)
             return Response(
                 {
                     "status": "error",
@@ -138,6 +156,7 @@ class LoginAPIView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        cache.delete(k_pair)
         refresh = RefreshToken()
         refresh["user_id"] = user_obj.id
         refresh["role"] = user_obj.role

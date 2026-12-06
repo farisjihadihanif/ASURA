@@ -18,6 +18,7 @@ from .models import Student, User
 from .provenance import is_unusable_password
 from .student_status import can_access_campus_documents, ensure_student_profile, is_uin_student_email
 from .username_utils import generate_unique_username, normalize_and_validate_username
+from .netutils import get_client_ip, hit
 from .otp_delivery import OtpDeliveryUnavailable, send_registration_otp
 
 OTP_TTL_SECONDS = 300
@@ -156,7 +157,7 @@ class RegistrationOtpRequestAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        ip_address = request.META.get("REMOTE_ADDR", "unknown")
+        ip_address = get_client_ip(request)
         dest_fingerprint = _fingerprint(f"{channel}:{destination}")
         ip_fingerprint = _fingerprint(ip_address)
         cooldown_key = f"asura:registration-otp:cooldown:{dest_fingerprint}"
@@ -224,12 +225,14 @@ class RegistrationOtpVerifyAPIView(APIView):
                 {"status": "error", "message": "Kode verifikasi tidak valid atau kedaluwarsa."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Hitung percobaan secara atomik (tahan terhadap tebakan paralel) sebelum memeriksa kode.
+        if hit(f"asura:registration-otp:attempts:{challenge_id}", OTP_TTL_SECONDS) > OTP_MAX_ATTEMPTS:
+            cache.delete(challenge_key)
+            return Response(
+                {"status": "error", "message": "Kode verifikasi tidak valid atau kedaluwarsa."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if not hmac.compare_digest(challenge["digest"], _otp_digest(challenge_id, code)):
-            challenge["attempts"] += 1
-            if challenge["attempts"] >= OTP_MAX_ATTEMPTS:
-                cache.delete(challenge_key)
-            else:
-                cache.set(challenge_key, challenge, timeout=OTP_TTL_SECONDS)
             return Response(
                 {"status": "error", "message": "Kode verifikasi tidak valid atau kedaluwarsa."},
                 status=status.HTTP_400_BAD_REQUEST,
