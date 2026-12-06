@@ -41,6 +41,7 @@ export interface User {
     status_krs_skripsi?: boolean;
     catatan_pelanggaran_etik?: boolean;
     status_disiplin_kampus?: boolean;
+    sia_synced?: boolean;
   };
 }
 

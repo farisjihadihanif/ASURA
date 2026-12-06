@@ -83,6 +83,43 @@ function appendBubble(text, sender = 'assistant') {
   $('messages-box').appendChild(div);
   $('messages-box').scrollTop = $('messages-box').scrollHeight;
 }
+let agentProgressTimer = null;
+function hideAgentProgress() {
+  if (agentProgressTimer) clearInterval(agentProgressTimer);
+  agentProgressTimer = null;
+  const el = $('agent-progress');
+  if (el) el.remove();
+}
+// Indikator "ASURA sedang bekerja": mengganti langkah tiap beberapa detik agar pengguna tahu agen masih memproses.
+function showAgentProgress(mode = 'chat') {
+  hideAgentProgress();
+  const steps = mode === 'issue'
+    ? ['Menyusun draf surat', 'Menentukan penandatangan', 'Membuat nomor surat dan QR verifikasi', 'Menerbitkan PDF']
+    : ['Membaca permintaanmu', 'Memeriksa data akademik', 'Memilih jenis surat yang tepat', 'Menyusun jawaban'];
+  const div = document.createElement('div');
+  div.id = 'agent-progress';
+  div.className = 'bubble assistant agent-progress';
+  div.setAttribute('role', 'status');
+  const title = document.createElement('div');
+  title.className = 'ap-title';
+  title.textContent = 'ASURA sedang bekerja';
+  const dots = document.createElement('span');
+  dots.className = 'ap-dots';
+  dots.innerHTML = '<i></i><i></i><i></i>';
+  title.appendChild(dots);
+  const step = document.createElement('div');
+  step.className = 'ap-step';
+  step.textContent = `${steps[0]}...`;
+  div.appendChild(title);
+  div.appendChild(step);
+  $('messages-box').appendChild(div);
+  $('messages-box').scrollTop = $('messages-box').scrollHeight;
+  let i = 0;
+  agentProgressTimer = setInterval(() => {
+    i = Math.min(i + 1, steps.length - 1);
+    step.textContent = `${steps[i]}...`;
+  }, 2600);
+}
 function cleanIpcError(err, fallback = 'Terjadi kesalahan.') {
   const raw = typeof err === 'string' ? err : (err?.message || '');
   const stripped = String(raw)
@@ -351,6 +388,19 @@ function applyAuthState(user) {
   $('header-dropdown').hidden = true;
   if (loggedIn) {
     $('user-banner').textContent = `${user.nama} (${user.nip_nim || user.email || user.phone || user.role})`;
+    // Mahasiswa kampus yang datanya belum sinkron dari SIA: ingatkan sekali per sesi aplikasi.
+    if (
+      user.role === 'STUDENT' &&
+      user.campus_documents_enabled &&
+      user.profile?.sia_synced === false &&
+      !state.siaNoticeShown
+    ) {
+      state.siaNoticeShown = true;
+      showPopupModal(
+        'Data akademik Anda (semester, IPK, status UKT, beasiswa) belum disinkronkan dari SIA. Buka asura-autosurat.vercel.app, masuk ke Pengaturan, lalu pilih Sinkronkan Data SIA agar surat resmi dibuat dengan data yang benar.',
+        { title: 'Sinkronkan Data SIA', type: 'info' },
+      );
+    }
     if (user.role !== 'ADMIN' && !state.threadId) {
       void initNewThread();
     }
@@ -446,6 +496,9 @@ async function sendMessage(text) {
   appendBubble(clean, 'user');
   $('chat-input').value = '';
   $('btn-send').disabled = true;
+  $('action-bar').innerHTML = '';
+  state.lastActionSig = '';
+  showAgentProgress('chat');
   try {
     await window.asuraAPI.api.call({
       method: 'POST',
@@ -456,6 +509,7 @@ async function sendMessage(text) {
   } catch (err) {
     showPopupModal(cleanIpcError(err, "Terjadi kendala."), { title: "Gagal", type: "error" });
   } finally {
+    hideAgentProgress();
     $('btn-send').disabled = false;
   }
 }
@@ -463,6 +517,7 @@ async function createAndIssueSurat() {
   if (!state.intent || !state.threadId) return;
   $('action-bar').innerHTML = '';
   state.lastActionSig = '';
+  showAgentProgress('issue');
   try {
     await window.asuraAPI.api.call({
       method: 'POST',
@@ -477,6 +532,8 @@ async function createAndIssueSurat() {
     await refreshThreadState(true);
   } catch (err) {
     showPopupModal(cleanIpcError(err, "Gagal memproses surat."), { title: "Gagal Memproses Surat", type: "error" });
+  } finally {
+    hideAgentProgress();
   }
 }
 async function updateSignatureModeDesktop(requestId, nextMode) {
@@ -539,11 +596,14 @@ async function printApprovedSurat(requestId) {
     const code = cleanIpcError(err, 'PRINT_FAILED');
     const message =
       code.includes('NO_PRINTER_AVAILABLE') || code.includes('NO_PHYSICAL_PRINTER')
-        ? 'Tidak ada printer yang terdeteksi di perangkat ini. Pastikan printer terpasang atau gunakan tombol Unduh PDF.'
+        ? 'Printer tidak ditemukan. Hubungkan laptop ke printer terlebih dahulu, atau gunakan tombol Unduh PDF.'
         : code.includes('PRINT_FAILED')
           ? 'Pencetakan gagal. Periksa koneksi printer Anda lalu coba lagi, atau gunakan tombol Unduh PDF.'
           : `Pencetakan tidak berhasil: ${code}`;
-    showPopupModal(message, { title: 'Cetak ke Printer Gagal', type: 'error' });
+    showPopupModal(message, {
+      title: code.includes('NO_PRINTER_AVAILABLE') || code.includes('NO_PHYSICAL_PRINTER') ? 'Printer Tidak Ditemukan' : 'Cetak ke Printer Gagal',
+      type: 'error',
+    });
   } finally {
     state.isPrinting = false;
     renderActionBar([], true);

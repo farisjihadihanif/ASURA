@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Loader2,
   FileCheck2,
+  GraduationCap,
   PanelLeftOpen,
   ShieldAlert,
   X,
@@ -19,6 +20,7 @@ import StudentSidebar from "../components/StudentSidebar";
 import NotificationBell from "../components/NotificationBell";
 import SuratActionCard from "../components/SuratActionCard";
 import PdfPreviewModal from "../components/PdfPreviewModal";
+import AgentProgress from "../components/AgentProgress";
 import type {
   ChatActionOption,
   ChatMessageItem,
@@ -87,6 +89,7 @@ export const StudentChatPage: React.FC = () => {
   const [persistentError, setPersistentError] = useState("");
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
   const [campusPopupMessage, setCampusPopupMessage] = useState<string | null>(null);
+  const [siaPopupOpen, setSiaPopupOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollInFlightRef = useRef(false);
@@ -119,6 +122,26 @@ export const StudentChatPage: React.FC = () => {
       );
     }
   }, [user, canRequestCampusDocs]);
+
+  // Mahasiswa kampus yang datanya belum disinkronkan dari SIA: tawarkan sinkronisasi sekali per sesi.
+  const needsSiaSync = Boolean(
+    user?.role === "STUDENT" &&
+      canRequestCampusDocs &&
+      user.profile &&
+      user.profile.sia_synced === false,
+  );
+  useEffect(() => {
+    if (!user || !needsSiaSync) return;
+    try {
+      const key = `asura_sia_sync_popup_${user.id || "guest"}`;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, "1");
+        setSiaPopupOpen(true);
+      }
+    } catch {
+      setSiaPopupOpen(true);
+    }
+  }, [user, needsSiaSync]);
 
   // Drag-to-resize desktop sidebar (200px - 420px) + persistensi localStorage
   useEffect(() => {
@@ -238,7 +261,7 @@ export const StudentChatPage: React.FC = () => {
   ]);
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, sending, latestRequest, canSubmitNow]);
+  }, [messages, sending, submittingRequest, latestRequest, canSubmitNow]);
   const handleDeleteThread = async (tid: string) => {
     try {
       await suratService.deleteChatThread(tid);
@@ -584,7 +607,10 @@ export const StudentChatPage: React.FC = () => {
                 );
               })
             )}
-            {actionOptions.length > 0 && (
+            {(sending || submittingRequest) && (
+              <AgentProgress mode={submittingRequest ? "issue" : "chat"} />
+            )}
+            {actionOptions.length > 0 && !sending && !submittingRequest && (
               <div className="flex flex-wrap gap-2 pl-10">
                 {actionOptions.map((opt) => (
                   <button
@@ -826,6 +852,77 @@ export const StudentChatPage: React.FC = () => {
                 className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer"
               >
                 Mengerti, Lanjut Surat Umum
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {siaPopupOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sia-sync-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#27211e]/50 px-4 py-6 backdrop-blur-[2px]"
+          onClick={() => setSiaPopupOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#eadfd7] bg-[#fffdfa] p-5 sm:p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-[#d76b3e] flex items-center justify-center shrink-0">
+                  <GraduationCap className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#d76b3e]">
+                    Data Akademik
+                  </p>
+                  <h3
+                    id="sia-sync-title"
+                    className="text-sm sm:text-base font-bold text-[#27211e]"
+                  >
+                    Sinkronkan Data SIA Anda
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSiaPopupOpen(false)}
+                className="p-1.5 rounded-lg text-[#857870] hover:bg-[#fbf5f0] hover:text-[#27211e] transition cursor-pointer"
+                aria-label="Tutup pemberitahuan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs sm:text-sm leading-relaxed text-[#574c46]">
+              Data akademik Anda (semester, IPK, status UKT, dan beasiswa) belum
+              disinkronkan dari SIA UIN Sunan Kalijaga. Sinkronkan sekarang agar
+              surat resmi dibuat dengan data yang benar dan pengecekan
+              kelayakan berjalan akurat.
+            </p>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#857870]">
+              Kata sandi SIA hanya dipakai sekali untuk menarik data dan tidak
+              disimpan. Anda juga bisa melakukannya kapan saja dari menu
+              Pengaturan.
+            </p>
+            <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSiaPopupOpen(false)}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#eadfd7] bg-white hover:bg-[#fbf5f0] text-xs font-semibold text-[#27211e] transition cursor-pointer"
+              >
+                Nanti Saja
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSiaPopupOpen(false);
+                  navigate("/settings?sia=1");
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer"
+              >
+                Sinkronkan Sekarang
               </button>
             </div>
           </div>

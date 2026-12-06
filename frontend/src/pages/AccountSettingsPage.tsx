@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Camera, CheckCircle2, Crop, GraduationCap, KeyRound, Lock, RefreshCw, Save, ShieldAlert, Trash2, X } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import authService from "../services/authService";
 import { extractErrorMessage } from "../services/api";
@@ -21,6 +21,7 @@ function getInitials(name?: string) {
 export default function AccountSettingsPage() {
   const { user, updateProfile, changePassword, deleteAccount, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -184,6 +185,13 @@ export default function AccountSettingsPage() {
     setSiaCaptchaInput("");
     void loadSiaCaptcha();
   };
+
+  // Dibuka dari pop-up rekomendasi di halaman chat (/settings?sia=1): langsung tampilkan form sinkronisasi SIA.
+  const autoOpenSia = searchParams.get("sia") === "1" && user?.role === "STUDENT";
+  useEffect(() => {
+    if (autoOpenSia) handleOpenSiaSync();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenSia]);
 
   const handleSubmitSiaSync = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
