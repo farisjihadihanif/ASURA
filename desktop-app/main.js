@@ -117,6 +117,10 @@ async function callBackend({ method = "GET", endpoint, path: reqPath, body, atta
   const requestPath = targetPath.split("?", 1)[0].replace(/\/+$/, "") || "/";
   const isPublicAuthRequest = PUBLIC_AUTH_PATHS.has(requestPath);
   const session = readSession();
+  if (!isPublicAuthRequest && !session.access) {
+    // Tidak ada sesi aktif (akun dihapus/dinonaktifkan atau sudah keluar): jangan kirim permintaan tanpa kredensial.
+    throw new Error("SESSION_INVALID: Akun tidak ditemukan atau sesi telah berakhir.");
+  }
   const attachList = Array.isArray(attachments) ? attachments : [];
   if (attachList.length > 5) throw new Error("Maksimal 5 lampiran per pesan.");
   let formData = null;

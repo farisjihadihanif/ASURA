@@ -62,8 +62,12 @@ function readAccounts(): SavedAccount[] {
   try {
     const stored = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || "[]") as Array<Partial<SavedAccount>>;
     if (!Array.isArray(stored)) return [];
+    const seen = new Set<string>();
     return stored.flatMap((account) => {
       const id = account.id || account.user?.id;
+      const dedupeKey = String(account.user?.email || id || "");
+      if (dedupeKey && seen.has(dedupeKey)) return [];
+      if (dedupeKey) seen.add(dedupeKey);
       return id && account.user && account.access && account.refresh
         ? [{
             id,
@@ -95,7 +99,9 @@ function snapshotActive() {
   if (!access || !refresh || !raw) return;
   try {
     const user = JSON.parse(raw) as User;
-    const list = readAccounts().filter((a) => a.id !== user.id);
+    const list = readAccounts().filter(
+      (a) => String(a.id) !== String(user.id) && !(user.email && a.user?.email === user.email),
+    );
     list.unshift({ id: user.id, nama: user.nama, role: String(user.role), access, refresh, user });
     writeAccounts(list.slice(0, 5));
   } catch {

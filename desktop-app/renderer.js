@@ -235,7 +235,8 @@ async function apiCall(request) {
   }
 }
 function handleSessionInvalid() {
-  if (state.sessionInvalid) return;
+  const loginVisible = $('view-login') && !$('view-login').hidden;
+  if (state.sessionInvalid && loginVisible) return;
   state.sessionInvalid = true;
   hideAgentProgress();
   applyAuthState(null);
@@ -1055,10 +1056,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     void sendMessage($('chat-input').value);
   });
-  $('btn-attach').addEventListener('click', () => $('attach-input').click());
+  // Dialog pilih berkas membuat jendela kehilangan fokus; tahan auto-kecil selama dialog terbuka.
+  let attachLockTimer = null;
+  const lockAutoClose = (locked) => {
+    if (window.asuraAPI?.window?.setAutoCloseLock) void window.asuraAPI.window.setAutoCloseLock(locked);
+  };
+  const unlockAutoCloseSoon = () => {
+    if (attachLockTimer) clearTimeout(attachLockTimer);
+    attachLockTimer = setTimeout(() => {
+      lockAutoClose(false);
+      attachLockTimer = null;
+    }, 600);
+  };
+  $('btn-attach').addEventListener('click', () => {
+    lockAutoClose(true);
+    if (attachLockTimer) clearTimeout(attachLockTimer);
+    attachLockTimer = setTimeout(() => lockAutoClose(false), 5 * 60 * 1000);
+    window.addEventListener('focus', unlockAutoCloseSoon, { once: true });
+    $('attach-input').click();
+  });
+  $('attach-input').addEventListener('cancel', unlockAutoCloseSoon);
   $('attach-input').addEventListener('change', (e) => {
     addPendingFiles(e.target.files);
     e.target.value = '';
+    unlockAutoCloseSoon();
   });
   $('chat-input').addEventListener('paste', (e) => {
     const files = Array.from(e.clipboardData?.files || []);

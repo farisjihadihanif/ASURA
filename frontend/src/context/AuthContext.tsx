@@ -1,3 +1,4 @@
+import { handleAccountGone } from "../services/sessionGone";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import authService from "../services/authService";
 import type { RegistrationOtpRequest } from "../services/authService";
@@ -39,7 +40,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const freshUser = await authService.getMe();
       setUser(freshUser);
-    } catch {
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401 || status === 403 || status === 404) handleAccountGone();
       setUser(null);
     }
   };
