@@ -9,9 +9,15 @@ logger = logging.getLogger(__name__)
 SENDER_DISPLAY_NAME = "ASURA UIN Sunan Kalijaga"
 
 
-def _named_sender(value: str) -> tuple[str, str]:
+def _clean_display_name(value) -> str:
+    """Nama pengirim aman untuk header email: tanpa karakter kontrol/pemisah, maks 60 karakter."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f<>\"@,;:]+", " ", str(value or "")).strip()
+    return re.sub(r"\s{2,}", " ", cleaned)[:60]
+
+
+def _named_sender(value: str, display_name: str = "") -> tuple[str, str]:
     _, email_address = parseaddr(value or "")
-    return SENDER_DISPLAY_NAME, email_address or value
+    return (_clean_display_name(display_name) or SENDER_DISPLAY_NAME), email_address or value
 def _resolve_local_pdf_file(pdf_path: str):
     if not pdf_path:
         return None
@@ -42,7 +48,16 @@ def _load_env_var(key: str, default: str = "") -> str:
                 if line.startswith(f"{key}="):
                     return line.split("=", 1)[1].strip().strip('"').strip("'")
     return default
-def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message: str, pdf_path: str = None):
+def send_surat_via_gmail_admin(
+    recipient_email: str,
+    subject: str,
+    body_message: str,
+    pdf_path: str = None,
+    sender_name: str = None,
+    reply_to: str = None,
+):
+    sender_name = _clean_display_name(sender_name) or None
+    reply_to = parseaddr(reply_to or "")[1] or None
     local_pdf = _resolve_local_pdf_file(pdf_path)
     attachments_payload = []
     if local_pdf and os.path.exists(local_pdf):
@@ -56,13 +71,15 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
     resend_key = _load_env_var("RESEND_API_KEY")
     if resend_key:
         configured_sender = _load_env_var("RESEND_FROM_EMAIL", "onboarding@resend.dev")
-        from_email = formataddr(_named_sender(configured_sender))
+        from_email = formataddr(_named_sender(configured_sender, sender_name))
         payload = {
             "from": from_email,
             "to": [recipient_email],
             "subject": subject,
             "text": body_message,
         }
+        if reply_to:
+            payload["reply_to"] = reply_to
         if attachments_payload:
             payload["attachments"] = [
                 {"filename": a["name"], "content": a["content"]} for a in attachments_payload
@@ -81,12 +98,14 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
         sender_email = _load_env_var("DEFAULT_FROM_EMAIL") or _load_env_var("BREVO_SENDER_EMAIL", "asura.uinsuka@gmail.com")
         html_body = (body_message or "").replace("\n", "<br>")
         brevo_payload = {
-            "sender": {"name": SENDER_DISPLAY_NAME, "email": parseaddr(sender_email)[1] or sender_email},
+            "sender": {"name": sender_name or SENDER_DISPLAY_NAME, "email": parseaddr(sender_email)[1] or sender_email},
             "to": [{"email": recipient_email}],
             "subject": subject,
             "htmlContent": f"<div style='font-family:sans-serif;line-height:1.6'>{html_body}</div>",
             "textContent": body_message or "",
         }
+        if reply_to:
+            brevo_payload["replyTo"] = {"email": reply_to}
         if attachments_payload:
             brevo_payload["attachment"] = attachments_payload
         resp = requests.post(
@@ -114,8 +133,9 @@ def send_surat_via_gmail_admin(recipient_email: str, subject: str, body_message:
         msg = EmailMessage(
             subject=subject,
             body=body_message,
-            from_email=formataddr(_named_sender(smtp_user)),
+            from_email=formataddr(_named_sender(smtp_user, sender_name)),
             to=[recipient_email],
+            reply_to=[reply_to] if reply_to else None,
             connection=conn,
         )
         if local_pdf and os.path.exists(local_pdf):

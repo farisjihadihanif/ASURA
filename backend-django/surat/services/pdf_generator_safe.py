@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import re
+from html import escape as html_escape
 from typing import Dict, Any
 from django.conf import settings
 from django.utils import timezone
@@ -19,6 +20,26 @@ def normalize_signature_mode(raw: Any) -> str:
     if val in ("wet", "basah", "ttd_basah", "manual"):
         return "wet"
     return "barcode"
+
+
+_BLANK_PIXEL = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
+
+
+def safe_pdf_link_callback(uri, rel=None):
+    """Izinkan hanya data-URI dan berkas lokal di media/ atau templates/. Blokir semua URL jarak jauh (anti-SSRF)."""
+    u = str(uri or "")
+    if u.startswith("data:"):
+        return u
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", u):
+        try:
+            real = os.path.realpath(u)
+            for sub in ("media", "templates"):
+                base = os.path.realpath(os.path.join(settings.BASE_DIR, sub))
+                if (real == base or real.startswith(base + os.sep)) and os.path.isfile(real):
+                    return real
+        except Exception:
+            pass
+    return _BLANK_PIXEL
 
 
 def _get_uin_logo_src() -> str:
@@ -215,7 +236,7 @@ def _build_safe_official_fallback_body(
     )
 
 def clean_letter_body_text(raw_isi: str, is_custom: bool = False) -> str:
-    text = str(raw_isi or "").replace("`", "").strip()
+    text = html_escape(str(raw_isi or "").replace("`", "").strip(), quote=False)
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text).replace("*", "")
     if is_custom:
         text = _strip_redundant_header_footer(text)
@@ -345,12 +366,15 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
             or (kode_surat.startswith(("SI-", "SR-")) and re.search(r"\b(rekomendasi saya|saya aktif dalam jadwal|status akademik saya)\b", low_isi))
         )
         if is_bad_official_draft:
-            isi_clean = _build_safe_official_fallback_body(
-                kode_surat=kode_surat,
-                nama_surat=nama_surat,
-                fakultas_clean=fakultas_clean,
-                prodi_mhs=prodi_mhs,
-                payload=payload,
+            isi_clean = html_escape(
+                _build_safe_official_fallback_body(
+                    kode_surat=kode_surat,
+                    nama_surat=nama_surat,
+                    fakultas_clean=fakultas_clean,
+                    prodi_mhs=prodi_mhs,
+                    payload=payload,
+                ),
+                quote=False,
             )
         else:
             cleaned_lines = [
@@ -359,6 +383,25 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
             ]
             isi_clean = "\n".join(cleaned_lines).strip()
     kota_surat = str(context_data.get("kota_surat") or os.environ.get("UNIVERSITY_CITY", "Yogyakarta"))
+
+    # --- Anti HTML-injection: semua nilai teks dari pengguna di-escape sebelum masuk ke HTML PDF ---
+    def _esc(v):
+        return html_escape(str(v if v is not None else ""), quote=False)
+
+    nomor_surat_raw = nomor_surat
+    fakultas_raw = fakultas_clean
+    nomor_surat = _esc(nomor_surat)
+    nama_mhs = _esc(nama_mhs)
+    nim_mhs = _esc(nim_mhs)
+    prodi_mhs = _esc(prodi_mhs)
+    fakultas_clean = _esc(fakultas_clean)
+    semester_mhs = _esc(semester_mhs)
+    tahun_akademik = _esc(tahun_akademik)
+    nama_surat = _esc(nama_surat)
+    tujuan_surat = _esc(tujuan_surat)
+    alamat_tujuan = _esc(alamat_tujuan)
+    kota_surat = _esc(kota_surat)
+    tanggal_surat = _esc(tanggal_surat)
 
     sig_local_path, sig_data_uri = resolve_signature_path_and_uri(
         surat_id=surat_id,
@@ -435,9 +478,9 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
         raw_jabatan = (
             payload.get("_signer_jabatan")
             or context_data.get("jabatan_penandatangan")
-            or f"Dekan Fakultas {fakultas_clean}"
+            or f"Dekan Fakultas {fakultas_raw}"
         )
-        jabatan_pejabat = humanize_jabatan(raw_jabatan, fakultas_clean)
+        jabatan_pejabat = humanize_jabatan(raw_jabatan, fakultas_raw)
         nama_pejabat = str(
             payload.get("_signer_nama")
             or context_data.get("nama_penandatangan")
@@ -513,13 +556,13 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
             extra_rows = ""
             posisi_val = str(payload.get("posisi_magang") or payload.get("posisi_dilamar") or "").strip()
             if posisi_val and kode_surat in ("SI-MAG", "SI-PKL"):
-                extra_rows += f"<tr><td style='padding: 2px 0;'>Posisi / Bidang</td><td>:</td><td>{posisi_val}</td></tr>"
+                extra_rows += f"<tr><td style='padding: 2px 0;'>Posisi / Bidang</td><td>:</td><td>{_esc(posisi_val)}</td></tr>"
             if payload.get("tanggal_mulai") and payload.get("tanggal_selesai"):
                 t1 = _localize_tanggal_id(payload.get("tanggal_mulai"))
                 t2 = _localize_tanggal_id(payload.get("tanggal_selesai"))
-                extra_rows += f"<tr><td style='padding: 2px 0;'>Waktu</td><td>:</td><td>{t1} s.d. {t2}</td></tr>"
+                extra_rows += f"<tr><td style='padding: 2px 0;'>Waktu</td><td>:</td><td>{_esc(t1)} s.d. {_esc(t2)}</td></tr>"
             elif payload.get("tanggal_mulai"):
-                extra_rows += f"<tr><td style='padding: 2px 0;'>Tanggal</td><td>:</td><td>{_localize_tanggal_id(payload.get('tanggal_mulai'))}</td></tr>"
+                extra_rows += f"<tr><td style='padding: 2px 0;'>Tanggal</td><td>:</td><td>{_esc(_localize_tanggal_id(payload.get('tanggal_mulai')))}</td></tr>"
             waktu_line = extra_rows
             body_section = f"""
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 11pt;">
@@ -594,10 +637,10 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
       <td style="width: 50%; vertical-align: bottom; font-size: 8pt; color: #333333;"></td>
       <td style="width: 50%; vertical-align: top; text-align: left; font-size: 11pt; line-height: 1.4;">
         {kota_surat}, {tanggal_surat}<br/>
-        {an_line}{jabatan_pejabat},<br/>
+        {an_line}{_esc(jabatan_pejabat)},<br/>
         {right_sig_center}
-        <b><u>{nama_pejabat}</u></b><br/>
-        NIP. {nip_pejabat}
+        <b><u>{_esc(nama_pejabat)}</u></b><br/>
+        NIP. {_esc(nip_pejabat)}
       </td>
     </tr>
   </table>
@@ -616,13 +659,13 @@ def generate_and_save_official_pdf(context_data: Dict[str, Any]) -> str:
 
     from xhtml2pdf import pisa
     buf = io.BytesIO()
-    res = pisa.CreatePDF(html_doc, dest=buf, encoding="utf-8")
+    res = pisa.CreatePDF(html_doc, dest=buf, encoding="utf-8", link_callback=safe_pdf_link_callback)
     if res.err or not buf.getvalue():
         raise RuntimeError(f"xhtml2pdf gagal merender PDF (err={res.err})")
     pdf_bytes = buf.getvalue()
     pdf_dir = os.path.join(settings.BASE_DIR, "media", "generated_pdf")
     os.makedirs(pdf_dir, exist_ok=True)
-    nomor_clean = nomor_surat.replace("/", "_")
+    nomor_clean = re.sub(r"[^A-Za-z0-9._-]+", "_", str(nomor_surat_raw or "-")).strip("._") or "surat"
     named_path = os.path.join(pdf_dir, f"surat_{nomor_clean}.pdf")
     with open(named_path, "wb") as f_out:
         f_out.write(pdf_bytes)

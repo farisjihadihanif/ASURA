@@ -713,6 +713,35 @@ class NotificationReadAllAPIView(APIView):
         return Response({'status': 'success'})
 
 
+MAX_CHAT_MESSAGE_CHARS = 4000
+MAX_CHAT_ATTACHMENTS = 5
+MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024
+_ALLOWED_ATTACHMENT_TYPES = {
+    "application/pdf": (".pdf",),
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/webp": (".webp",),
+    "image/heic": (".heic",),
+    "image/heif": (".heif", ".heic"),
+    "image/gif": (".gif",),
+}
+
+
+def _validate_chat_attachments(files) -> Optional[str]:
+    """Batasi jumlah, ukuran, dan jenis lampiran chat. Mengembalikan pesan error atau None bila valid."""
+    if len(files) > MAX_CHAT_ATTACHMENTS:
+        return f"Maksimal {MAX_CHAT_ATTACHMENTS} lampiran per pesan."
+    for f in files:
+        name = str(getattr(f, "name", "") or "").lower()
+        ctype = str(getattr(f, "content_type", "") or "").lower().split(";")[0].strip()
+        if getattr(f, "size", 0) > MAX_CHAT_ATTACHMENT_BYTES:
+            return f"Ukuran lampiran maksimal {MAX_CHAT_ATTACHMENT_BYTES // (1024 * 1024)} MB per berkas."
+        exts = _ALLOWED_ATTACHMENT_TYPES.get(ctype)
+        if exts is None or not name.endswith(exts):
+            return "Lampiran harus berupa PDF atau gambar (PNG, JPG, WEBP)."
+    return None
+
+
 class ChatSessionMessageAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     authentication_classes = [CustomJWTAuthentication]
@@ -726,8 +755,19 @@ class ChatSessionMessageAPIView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        user_msg = request.data.get("message", "").strip()
+        user_msg = str(request.data.get("message", "") or "").strip()
         attachment_files = request.FILES.getlist('attachments')
+        if len(user_msg) > MAX_CHAT_MESSAGE_CHARS:
+            return Response(
+                {"status": "error", "message": f"Pesan terlalu panjang (maksimal {MAX_CHAT_MESSAGE_CHARS} karakter)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        attachment_error = _validate_chat_attachments(attachment_files)
+        if attachment_error:
+            return Response(
+                {"status": "error", "message": attachment_error},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if not user_msg and not attachment_files:
             # === ASURA_CONVERSATIONAL_UPGRADE ===
@@ -1852,6 +1892,20 @@ class SuratVerifyAPIView(APIView):
             )
 
         surat_req = tte_sig.surat_request
+        if str(getattr(surat_req, "admin_lifecycle_status", "") or "") == "VOIDED":
+            return Response(
+                {
+                    "status": "REVOKED",
+                    "message": "Dokumen ini telah DIBATALKAN oleh administrator ASURA dan tidak lagi berlaku.",
+                    "detail_surat": {
+                        "nomor_surat_resmi": surat_req.nomor_surat_resmi,
+                        "jenis_surat": surat_req.kode_surat.nama_surat,
+                        "kategori": surat_req.kode_surat.kategori,
+                        "tanggal_terbit": surat_req.created_at,
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
         req_user = surat_req.requester_user
         signer_display = (
             (surat_req.signer_nama_override or "").strip()

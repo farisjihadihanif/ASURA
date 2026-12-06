@@ -2300,7 +2300,7 @@ class Kelompok1ChatAndSignatureModeTests(TestCase):
                 if os.path.exists(p):
                     os.remove(p)
 
-    def test_upload_signature_api_works_without_name_error(self):
+    def test_upload_signature_api_is_limited_to_custom_letters_and_persisted(self):
         import base64
         import io
         import os
@@ -2320,19 +2320,43 @@ class Kelompok1ChatAndSignatureModeTests(TestCase):
         Image.new("RGBA", (20, 20), (0, 0, 0, 255)).save(buf, format="PNG")
         data_uri = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
 
-        pdf_path = os.path.join(settings.BASE_DIR, "media", "generated_pdf", f"surat_{official_req.id}.pdf")
-        sig_path = os.path.join(settings.BASE_DIR, "media", "signatures", f"req_{official_req.id}.png")
+        custom_req = SuratRequest.objects.create(
+            student=self.student_owner,
+            kode_surat=self.type_custom,
+            final_approved_content="Surat pribadi.",
+            ai_original_draft="Surat pribadi.",
+            payload_data={"_is_custom_personal": True},
+            status=SuratStatus.APPROVED,
+        )
+        gen_dir = os.path.join(settings.BASE_DIR, "media", "generated_pdf")
+        sig_dir = os.path.join(settings.BASE_DIR, "media", "signatures")
+        cleanup = [
+            os.path.join(gen_dir, f"surat_{official_req.id}.pdf"),
+            os.path.join(gen_dir, f"surat_{custom_req.id}.pdf"),
+            os.path.join(sig_dir, f"req_{official_req.id}.png"),
+            os.path.join(sig_dir, f"req_{custom_req.id}.png"),
+        ]
         try:
             self.client.force_authenticate(user=self.user_owner)
-            res = self.client.post(
+            # Surat resmi kampus: pemohon tidak boleh memasang tanda tangan pejabat.
+            denied = self.client.post(
                 f"/api/surat/requests/{official_req.id}/upload-signature/",
                 {"signature_data_uri": data_uri},
                 format="json",
             )
+            self.assertEqual(denied.status_code, 400)
+            # Surat mandiri (custom): boleh, dan tanda tangan tersimpan di database (tahan restart).
+            res = self.client.post(
+                f"/api/surat/requests/{custom_req.id}/upload-signature/",
+                {"signature_data_uri": data_uri},
+                format="json",
+            )
             self.assertEqual(res.status_code, 200)
-            self.assertTrue(os.path.exists(pdf_path))
+            self.assertTrue(os.path.exists(os.path.join(gen_dir, f"surat_{custom_req.id}.pdf")))
+            custom_req.refresh_from_db()
+            self.assertTrue((custom_req.manual_signature_data_uri or "").startswith("data:image/png;base64,"))
         finally:
-            for p in (pdf_path, sig_path):
+            for p in cleanup:
                 if os.path.exists(p):
                     os.remove(p)
 

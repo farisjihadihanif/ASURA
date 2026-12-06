@@ -3,6 +3,9 @@ import logging
 import os
 import re
 from django.conf import settings
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -19,6 +22,36 @@ from .services.pdf_generator_safe import clean_letter_body_text, normalize_signa
 from .services.signature_storage import resolve_signature_path_and_uri, humanize_jabatan, clean_fakultas_name
 
 logger = logging.getLogger(__name__)
+
+
+def _issued_date_text(surat_req: SuratRequest) -> str:
+    """Tanggal terbit surat bersifat tetap (waktu TTE/permohonan), tidak berubah tiap PDF dibuat ulang."""
+    from .services.pdf_generator_safe import _BULAN_ID
+    try:
+        sig = surat_req.signatures.order_by("created_at").first()
+    except Exception:
+        sig = None
+    moment = sig.created_at if sig else surat_req.created_at
+    if moment is None:
+        moment = timezone.now()
+    if timezone.is_aware(moment):
+        moment = timezone.localtime(moment)
+    return f"{moment.day:02d} {_BULAN_ID[moment.month - 1]} {moment.year}"
+
+
+def _allow_email_send(user_id, surat_id) -> bool:
+    for key, limit in (
+        (f"asura:mail:user:{user_id}", 10),
+        (f"asura:mail:surat:{surat_id}", 5),
+    ):
+        if cache.add(key, 1, timeout=3600):
+            continue
+        try:
+            if cache.incr(key) > limit:
+                return False
+        except ValueError:
+            cache.add(key, 1, timeout=3600)
+    return True
 
 
 def _is_custom_surat(surat_req: SuratRequest) -> bool:
@@ -50,7 +83,8 @@ def _user_can_view_surat(user, surat_req: SuratRequest) -> bool:
                 SuratRequest.objects.filter(pk=surat_req.pk),
                 user.lecturer_profile,
             ).exists()
-        return True
+        # Alur persetujuan manual: dosen hanya boleh melihat surat yang memang menunggu keputusannya.
+        return surat_req.approvals.filter(approver=user.lecturer_profile).exists()
     return False
 
 
@@ -106,7 +140,7 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
         for p in isi_html.splitlines()
         if p.strip()
     ) or f"<p style='text-align: justify;'>{isi_html}</p>"
-    tanggal_surat = timezone.now().strftime("%d %B %Y")
+    tanggal_surat = _issued_date_text(surat_req)
     qr_url = surat_req.qr_verification_code or nomor_resmi
     from .services.pdf_generator_safe import _build_qr_img_html
     qr_img_html = _build_qr_img_html(qr_url)
@@ -114,7 +148,10 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
     signer_nama, signer_nip, signer_jabatan = _resolve_signer(surat_req)
     signature_mode = normalize_signature_mode(payload.get("_signature_mode"))
     if signature_mode == "wet":
-        sig_uri = resolve_signature_path_and_uri(surat_id=surat_req.id, context_data=payload)[1]
+        sig_uri = resolve_signature_path_and_uri(
+            surat_id=surat_req.id,
+            context_data={**payload, "manual_signature_data_uri": surat_req.manual_signature_data_uri or ""},
+        )[1]
         right_sig_html = (
             f"<div style='margin:6px 0;'><img src='{sig_uri}' style='height:92px;max-width:230px;width:auto;' /></div>"
             if sig_uri
@@ -126,6 +163,24 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
             f"<div style='font-family: monospace; font-size: 7.5pt; color: #333; margin-top: 2px;'>{qr_token}</div>"
             f"</div>"
         )
+    from html import escape as _he
+
+    def _e(v):
+        return _he(str(v if v is not None else ""), quote=False)
+
+    fakultas_upper_html = _e(fakultas_nama.upper())
+    jabatan_signer_html = _e(humanize_jabatan(signer_jabatan, fakultas_nama))
+    fakultas_nama = _e(fakultas_nama)
+    requester_nama = _e(requester_nama)
+    requester_id = _e(requester_id)
+    prodi_nama = _e(prodi_nama)
+    semester_mhs = _e(semester_mhs)
+    tahun_akademik = _e(tahun_akademik)
+    jabatan_pemohon = _e(jabatan_pemohon)
+    nomor_resmi = _e(nomor_resmi)
+    nama_surat = _e(nama_surat)
+    signer_nama = _e(signer_nama)
+    signer_nip = _e(signer_nip)
     pemohon_rows_html = (
         f"<tr><td style='width: 155px; padding: 2px 0;'>Nama</td><td style='width: 14px;'>:</td><td><b>{requester_nama}</b></td></tr>"
         f"<tr><td style='padding: 2px 0;'>NIP</td><td>:</td><td>{requester_id}</td></tr>"
@@ -166,7 +221,7 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
   <div style="text-align: center; border-bottom: 3px double #000; padding-bottom: 8px; margin-bottom: 16px;">
     <div style="font-size: 12pt; font-weight: bold;">KEMENTERIAN AGAMA REPUBLIK INDONESIA</div>
     <div style="font-size: 13.5pt; font-weight: bold;">UNIVERSITAS ISLAM NEGERI SUNAN KALIJAGA</div>
-    <div style="font-size: 12pt; font-weight: bold;">FAKULTAS {fakultas_nama.upper()}</div>
+    <div style="font-size: 12pt; font-weight: bold;">FAKULTAS {fakultas_upper_html}</div>
     <div style="font-size: 9pt;">Jl. Marsda Adisucipto Yogyakarta 55281 | Laman: www.uin-suka.ac.id</div>
   </div>
   <div style="text-align: center; margin: 14px 0 18px 0;">
@@ -177,7 +232,7 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
   <table style="margin-bottom: 12px;">
     <tr><td style="width: 155px; padding: 2px 0;">Nama</td><td style="width: 14px;">:</td><td><b>{signer_nama}</b></td></tr>
     <tr><td style="padding: 2px 0;">NIP</td><td>:</td><td>{signer_nip}</td></tr>
-    <tr><td style="padding: 2px 0;">Jabatan</td><td>:</td><td>{humanize_jabatan(signer_jabatan, fakultas_nama)}</td></tr>
+    <tr><td style="padding: 2px 0;">Jabatan</td><td>:</td><td>{jabatan_signer_html}</td></tr>
     <tr><td style="padding: 2px 0;">Instansi</td><td>:</td><td>UIN Sunan Kalijaga Yogyakarta</td></tr>
   </table>
   <p style="margin: 0 0 6px 0;">Dengan ini menerangkan bahwa:</p>
@@ -193,7 +248,7 @@ def _build_official_a4_html(surat_req: SuratRequest) -> str:
       <td style="width: 48%; padding-right: 16px; vertical-align: bottom;"></td>
       <td style="width: 52%; padding-left: 24px; text-align: left;">
         <div>Yogyakarta, {tanggal_surat}</div>
-        <div>{humanize_jabatan(signer_jabatan, fakultas_nama)},</div>
+        <div>{jabatan_signer_html},</div>
         {right_sig_html}
         <div style="font-weight: bold; text-decoration: underline;">{signer_nama}</div>
         <div style="font-size: 10.5pt;">NIP. {signer_nip}</div>
@@ -242,6 +297,8 @@ def _regenerate_official_pdf_for_request(surat_req: SuratRequest) -> str:
             "payload": pdata,
             "signature_mode": normalize_signature_mode(pdata.get("_signature_mode")),
             "qr_verification_code": surat_req.qr_verification_code or nomor_resmi,
+            "tanggal_surat": _issued_date_text(surat_req),
+            "manual_signature_data_uri": surat_req.manual_signature_data_uri or "",
             "nama_penandatangan": signer_nama,
             "nip_penandatangan": signer_nip,
             "jabatan_penandatangan": signer_jabatan,
@@ -419,6 +476,17 @@ class SuratDeliverEmailAPIView(APIView):
         recipient_email = str(request.data.get("recipient_email") or "").strip()
         if not recipient_email:
             return Response({"error": "Alamat email tujuan wajib diisi."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            if len(recipient_email) > 254 or re.search(r"[\s,;<>]", recipient_email):
+                raise ValidationError("invalid")
+            validate_email(recipient_email)
+        except ValidationError:
+            return Response({"error": "Alamat email tujuan tidak valid."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _allow_email_send(request.user.pk, surat_req.pk):
+            return Response(
+                {"error": "Terlalu banyak pengiriman email. Coba lagi dalam beberapa menit."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
         target_pdf = _ensure_pdf_on_disk(surat_req)
         id_word = "NIP" if surat_req.requester_role == "LECTURER" else "NIM"
         requester_nama = getattr(surat_req.requester_user, "nama", None) or "-"
@@ -430,11 +498,23 @@ class SuratDeliverEmailAPIView(APIView):
             f"atas nama {requester_nama} ({id_word}: {requester_id}).\n\n"
             f"Terima kasih,\nASURA Persuratan Kampus"
         )
+        # Surat resmi kampus dikirim atas nama ASURA; surat mandiri dikirim atas nama pembuat surat (Reply-To ke emailnya).
+        sender_name = None
+        reply_to = None
+        if _is_custom_surat(surat_req):
+            owner_name = str(requester_nama or "").strip()
+            owner_email = str(getattr(surat_req.requester_user, "email", "") or "").strip()
+            if owner_name and owner_name != "-":
+                sender_name = f"{owner_name} (via ASURA)"
+            if owner_email:
+                reply_to = owner_email
         res = send_surat_via_gmail_admin(
             recipient_email=recipient_email,
             subject=subject,
             body_message=body,
             pdf_path=target_pdf,
+            sender_name=sender_name,
+            reply_to=reply_to,
         )
         if res.get("status") != "SUCCESS":
             return Response(
@@ -482,8 +562,18 @@ class SuratUploadSignatureAPIView(APIView):
                 {"error": "Anda tidak memiliki izin untuk mengunggah tanda tangan pada surat ini."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if not _is_custom_surat(surat_req):
+            return Response(
+                {"error": "Unggah tanda tangan hanya tersedia untuk surat mandiri. Surat resmi kampus ditandatangani pejabat berwenang."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         sig_file = request.FILES.get("signature_image") or request.FILES.get("file")
         data_uri = str(request.data.get("signature_data_uri") or "")
+        if (sig_file is not None and getattr(sig_file, "size", 0) > 2 * 1024 * 1024) or len(data_uri) > 3_000_000:
+            return Response(
+                {"error": "Ukuran gambar tanda tangan maksimal 2 MB."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         saved_path = save_request_signature_file(
             surat_id=surat_req.id,
             uploaded_file=sig_file,
@@ -497,7 +587,12 @@ class SuratUploadSignatureAPIView(APIView):
         pdata = dict(surat_req.payload_data or {})
         pdata["_manual_signature_path"] = saved_path
         surat_req.payload_data = pdata
-        surat_req.save(update_fields=["payload_data"])
+        try:
+            with open(saved_path, "rb") as f_sig:
+                surat_req.manual_signature_data_uri = "data:image/png;base64," + base64.b64encode(f_sig.read()).decode("ascii")
+        except OSError:
+            pass
+        surat_req.save(update_fields=["payload_data", "manual_signature_data_uri"])
         _regenerate_official_pdf_for_request(surat_req)
         return Response(
             {
