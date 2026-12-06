@@ -240,3 +240,54 @@ class LongCustomMessageTests(SimpleTestCase):
         got = extract_composite_slots_deterministically(msg, fields, {})
         self.assertEqual(got["instansi_tujuan"], "Pak Agung Fatwanto")
         self.assertTrue(got["keperluan_surat"].lower().startswith("sedang ada acara"))
+
+
+class RevisionThroughChatPathTests(TestCase):
+    """Uji lewat jalur chat asli (session manager), bukan memanggil fungsi revisi langsung."""
+
+    def _make(self, status):
+        from accounts.models import User
+        from surat.models import ChatThread, SuratRequest, SuratType
+
+        user = User.objects.create(email=f"u{status}@example.com", nama="Umum Tester", role="GENERAL")
+        ensure_campus_surat_types()
+        st, _ = SuratType.objects.get_or_create(kode_surat="CUSTOM-UMUM", defaults={"nama_surat": "Surat Umum (ASURA Created)"})
+        thread = ChatThread.objects.create(user=user, title="Uji")
+        req = SuratRequest.objects.create(
+            account_user=user, kode_surat=st, status=status,
+            payload_data={"judul_surat": "Surat Izin", "instansi_tujuan": "x", "keperluan_surat": "y"},
+            final_approved_content="Dengan hormat,\n\nSaya memohon izin karena ada acara penting hari ini.",
+            ai_original_draft="x", chat_thread=thread,
+        )
+        return user, thread, req
+
+    def _send(self, user, thread, msg):
+        from unittest.mock import patch
+        from surat.services import custom_letter_revision as rev
+        from surat.services.session_manager import AutoSuratSessionManager
+
+        with patch.object(rev, "_llm_revision", return_value=None), patch(
+            "surat.views_extra._regenerate_official_pdf_for_request", return_value=""
+        ):
+            return AutoSuratSessionManager.handle_incoming_message(str(thread.id), msg, user)
+
+    def test_revision_reaches_handler_when_approved(self):
+        user, thread, req = self._make("APPROVED")
+        reply = self._send(user, thread, "kepada nya ganti jadi Pak Agung Fatwanto")
+        self.assertIn("Pak Agung Fatwanto", reply)
+
+    def test_revision_reaches_handler_when_still_submitted(self):
+        user, thread, req = self._make("SUBMITTED")
+        reply = self._send(user, thread, "revisi suratnya cok")
+        self.assertNotIn("saya bisa membantu membuatkan", reply)
+
+    def test_revision_with_leftover_custom_intent(self):
+        from surat.services.session_manager import AutoSuratSessionManager
+        user, thread, req = self._make("SUBMITTED")
+        AutoSuratSessionManager.get_session(str(thread.id))
+        from django.core.cache import cache
+        sd = AutoSuratSessionManager.get_session(str(thread.id))
+        sd["intent"] = "CUSTOM-UMUM"
+        cache.set(AutoSuratSessionManager._get_redis_key(str(thread.id)), sd, timeout=600)
+        reply = self._send(user, thread, "kepada nya ganti jadi Pak Agung Fatwanto")
+        self.assertIn("Pak Agung Fatwanto", reply)

@@ -29,7 +29,7 @@ NEW_LETTER_RE = re.compile(
     r"\b(?:buat|bikin|buatkan|bikinkan)\s+(?:sebuah\s+)?(?:surat\s+)?(?:baru|lain|yang\s+lain)\b|\bsurat\s+(?:baru|lain)\b|\bchat\s+baru\b",
     re.IGNORECASE,
 )
-_FINAL_STATUSES = ("APPROVED", "SENT", "PRINTED")
+_FINAL_STATUSES = ("PENDING_APPROVAL", "SUBMITTED", "IN_REVIEW", "APPROVED", "SENT", "PRINTED")
 
 _RECIPIENT_RE = re.compile(
     r"(?:kepada\s?nya|penerima(?:nya)?|tujuan(?:nya)?|ditujukan\s+(?:ke|kepada))\s+"

@@ -346,7 +346,12 @@ def handle_incoming_chat_with_redis(
         logger.exception("Penanganan revisi gagal, lanjut alur biasa")
 
     # 0b. Revisi surat umum yang baru jadi ("kepadanya ganti jadi Pak Agung", "judulnya kepotong", dst.)
-    if thread_obj is not None and not active_intent and not waiting_confirmation and not waiting_clarification:
+    if (
+        thread_obj is not None
+        and (not active_intent or str(active_intent).upper().startswith("CUSTOM"))
+        and not waiting_confirmation
+        and not waiting_clarification
+    ):
         try:
             from .custom_letter_revision import revise_latest_custom_letter
 
