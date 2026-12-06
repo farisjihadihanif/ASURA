@@ -3,6 +3,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Send,
+  Copy,
+  Check,
   Paperclip,
   Menu,
   CheckCircle2,
@@ -45,6 +47,62 @@ const SUBMIT_TRIGGER_PHRASES = new Set([
   "lanjut",
   "submit",
 ]);
+const formatMessageTime = (msg: { created_at?: string; timestamp?: string }) => {
+  if (msg.created_at) {
+    const d = new Date(msg.created_at);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+    }
+  }
+  return msg.timestamp || "";
+};
+
+const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+};
+
+const MessageMeta: React.FC<{ text: string; time: string; align: "left" | "right" }> = ({ text, time, align }) => {
+  const [copied, setCopied] = useState(false);
+  const onCopy = async () => {
+    if (await copyTextToClipboard(text)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
+  return (
+    <div className={`mt-1 flex items-center gap-2 text-[10px] text-[#a89b92] ${align === "right" ? "justify-end" : "justify-start"}`}>
+      {time && <span>{time}</span>}
+      <button
+        type="button"
+        onClick={() => void onCopy()}
+        title="Salin teks"
+        aria-label="Salin teks"
+        className="inline-flex items-center gap-1 hover:text-[#d76b3e] transition cursor-pointer"
+      >
+        {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+        <span>{copied ? "Tersalin" : "Salin"}</span>
+      </button>
+    </div>
+  );
+};
+
 export const StudentChatPage: React.FC = () => {
   const { user, logout, refreshUser } = useAuth();
   const canRequestCampusDocs = Boolean(
@@ -641,11 +699,14 @@ export const StudentChatPage: React.FC = () => {
                 if (isUser) {
                   return (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[80%] sm:max-w-[72%] rounded-2xl rounded-br-sm px-4 py-3 bg-[#f3ebe4] text-[#27211e] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-                        <RichMessageText
-                          text={msg.text}
-                          isUser={msg.sender === "user"}
-                        />
+                      <div className="max-w-[80%] sm:max-w-[72%]">
+                        <div className="rounded-2xl rounded-br-sm px-4 py-3 bg-[#f3ebe4] text-[#27211e] text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                          <RichMessageText
+                            text={msg.text}
+                            isUser={msg.sender === "user"}
+                          />
+                        </div>
+                        <MessageMeta text={msg.text} time={formatMessageTime(msg)} align="right" />
                       </div>
                     </div>
                   );
@@ -667,6 +728,7 @@ export const StudentChatPage: React.FC = () => {
                         text={msg.text}
                         isUser={msg.sender === "user"}
                       />
+                      <MessageMeta text={msg.text} time={formatMessageTime(msg)} align="left" />
                     </div>
                   </div>
                 );

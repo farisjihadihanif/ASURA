@@ -109,7 +109,7 @@ function extractApiError(payload, fallback) {
   if (typeof payload.error === "string") return payload.error;
   return fallback;
 }
-async function callBackend({ method = "GET", endpoint, path: reqPath, body }) {
+async function callBackend({ method = "GET", endpoint, path: reqPath, body, attachments }) {
   const targetPath = endpoint || reqPath || "/";
   const url = targetPath.startsWith("http")
     ? targetPath
@@ -117,13 +117,33 @@ async function callBackend({ method = "GET", endpoint, path: reqPath, body }) {
   const requestPath = targetPath.split("?", 1)[0].replace(/\/+$/, "") || "/";
   const isPublicAuthRequest = PUBLIC_AUTH_PATHS.has(requestPath);
   const session = readSession();
-  const headers = { "Content-Type": "application/json" };
+  const attachList = Array.isArray(attachments) ? attachments : [];
+  if (attachList.length > 5) throw new Error("Maksimal 5 lampiran per pesan.");
+  let formData = null;
+  if (attachList.length > 0) {
+    formData = new FormData();
+    if (body && typeof body === "object") {
+      for (const [k, v] of Object.entries(body)) formData.append(k, String(v ?? ""));
+    }
+    for (const f of attachList) {
+      const buf = Buffer.from(String(f.dataBase64 || ""), "base64");
+      if (buf.length > 10 * 1024 * 1024) throw new Error("Ukuran lampiran maksimal 10 MB per berkas.");
+      formData.append(
+        "attachments",
+        new Blob([buf], { type: String(f.type || "application/octet-stream") }),
+        String(f.name || "lampiran"),
+      );
+    }
+  }
+  const headers = formData ? {} : { "Content-Type": "application/json" };
   if (session.access && !isPublicAuthRequest) {
     headers["Authorization"] = `Bearer ${session.access}`;
   }
   const doFetch = async (hdrs) => {
     const opts = { method: method.toUpperCase(), headers: hdrs };
-    if (body !== undefined && opts.method !== "GET" && opts.method !== "HEAD") {
+    if (formData) {
+      opts.body = formData;
+    } else if (body !== undefined && opts.method !== "GET" && opts.method !== "HEAD") {
       opts.body = typeof body === "string" ? body : JSON.stringify(body);
     }
     return fetch(url, opts);

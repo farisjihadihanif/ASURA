@@ -434,12 +434,15 @@ def handle_incoming_chat_with_redis(
                 return router_result.explanation_or_response
             return format_ambiguous_intent_clarification(router_result.detected_document_summary, candidate_labels)
 
-        elif router_result.category == IntentCategoryEnum.OUT_OF_CONTEXT:
-            if router_result.explanation_or_response and len(router_result.explanation_or_response) > 15:
-                return router_result.explanation_or_response
-            return format_out_of_context_response(cleaned_msg)
+        elif router_result.category == IntentCategoryEnum.OUT_OF_CONTEXT and (
+            router_result.explanation_or_response and len(router_result.explanation_or_response) > 15
+        ):
+            return router_result.explanation_or_response
 
-        elif router_result.category == IntentCategoryEnum.GREETING_OR_CHITCHAT:
+        elif router_result.category in (
+            IntentCategoryEnum.GREETING_OR_CHITCHAT,
+            IntentCategoryEnum.OUT_OF_CONTEXT,
+        ):
             try:
                 from .conversational_ai import generate_conversational_reply, _build_factual_status_reply
 
@@ -541,6 +544,8 @@ def handle_incoming_chat_with_redis(
                     return _smart
             except Exception:
                 logger.exception("Balasan percakapan AI gagal, memakai balasan standar")
+            if router_result.category == IntentCategoryEnum.OUT_OF_CONTEXT:
+                return format_out_of_context_response(cleaned_msg)
             return CHAT_GREETING_MESSAGE
 
         return format_out_of_context_response(cleaned_msg)

@@ -291,3 +291,17 @@ class RevisionThroughChatPathTests(TestCase):
         cache.set(AutoSuratSessionManager._get_redis_key(str(thread.id)), sd, timeout=600)
         reply = self._send(user, thread, "kepada nya ganti jadi Pak Agung Fatwanto")
         self.assertIn("Pak Agung Fatwanto", reply)
+
+
+class CapabilityQuestionTests(TestCase):
+    def setUp(self):
+        ensure_campus_surat_types()
+
+    def test_capability_question_is_not_intent(self):
+        from surat.services.detect_intent import detect_intent_dynamically as d
+        self.assertIsNone(d("lah aku bisa bikin surat keterangan lulus kah?"))
+        self.assertIsNone(d("apakah saya bisa membuat surat keterangan masih kuliah?"))
+
+    def test_real_request_still_detected(self):
+        from surat.services.detect_intent import detect_intent_dynamically as d
+        self.assertIsNotNone(d("tolong buatkan surat keterangan masih kuliah"))

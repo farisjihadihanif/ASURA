@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Lock,
@@ -18,6 +18,18 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [sessionNotice, setSessionNotice] = useState("");
+  useEffect(() => {
+    try {
+      const n = sessionStorage.getItem("asura_session_notice");
+      if (n) {
+        setSessionNotice(n);
+        sessionStorage.removeItem("asura_session_notice");
+      }
+    } catch {
+      // abaikan
+    }
+  }, []);
   const { switchAccount } = useAuth();
   const recent = authService.getSavedAccounts();
 
@@ -57,6 +69,11 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
+          {sessionNotice && (
+            <div role="alert" className="rounded-xl border border-[#f0c9b5] bg-[#fdf1ea] px-4 py-3 text-xs font-semibold text-[#b4532a]">
+              {sessionNotice}
+            </div>
+          )}
           {recent.length > 0 && (
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#857870] mb-2">Akun tersimpan (klik untuk langsung masuk)</p>

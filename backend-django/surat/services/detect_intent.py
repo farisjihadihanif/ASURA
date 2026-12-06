@@ -47,6 +47,13 @@ def detect_intent_dynamically(user_message: str) -> Optional[str]:
         if re.search(r'\b' + re.escape(surat.kode_surat.lower()) + r'\b', message_lower):
             return surat.kode_surat
 
+    user_tokens = set(re.findall(r'\b\w+\b', message_lower))
+    # Pertanyaan kemampuan/kelayakan ("aku bisa bikin surat keterangan lulus kah?") bukan permintaan membuat surat.
+    _cap_markers = {"bisa", "bisakah", "apakah", "boleh", "bolehkah", "dapat", "bisa-bisanya"}
+    _strong_verbs = {"buatkan", "bikinkan", "ajukan", "mengajukan", "minta", "butuh", "perlu", "mau", "ingin", "pengen", "pengin", "tolong", "mohon"}
+    _asks_capability = bool(user_tokens & _cap_markers) or any(t.endswith("kah") and len(t) > 4 for t in user_tokens)
+    if _asks_capability and ("?" in message_lower or any(t.endswith("kah") for t in user_tokens)) and not (user_tokens & _strong_verbs):
+        return None
     for pattern, kode in EXPLICIT_PHRASE_MAPPINGS:
         if re.search(pattern, message_lower) and kode in available_kodes:
             return kode

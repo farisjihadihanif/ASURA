@@ -65,6 +65,16 @@ api.interceptors.response.use(
     if (error.response && error.response.status === 401) {
       const path = window.location.pathname;
       if (!path.includes("/login") && !path.includes("/verify")) {
+        try {
+          if (localStorage.getItem("asura_access_token") || localStorage.getItem("asura_refresh_token")) {
+            sessionStorage.setItem(
+              "asura_session_notice",
+              "Akun Anda tidak ditemukan atau sesi telah berakhir. Silakan masuk kembali.",
+            );
+          }
+        } catch {
+          // abaikan
+        }
         localStorage.removeItem("asura_access_token");
         localStorage.removeItem("asura_refresh_token");
         localStorage.removeItem("asura_user_info");

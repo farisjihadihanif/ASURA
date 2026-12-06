@@ -76,12 +76,113 @@ function formatRichBubbleHtml(rawText) {
     })
     .join('');
 }
-function appendBubble(text, sender = 'assistant') {
+function formatBubbleTime(value) {
+  const d = value ? new Date(value) : new Date();
+  const ok = !Number.isNaN(d.getTime());
+  return (ok ? d : new Date()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+async function copyPlainText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+function appendBubble(text, sender = 'assistant', createdAt = null) {
   const div = document.createElement('div');
   div.className = `bubble ${sender}`;
-  div.innerHTML = formatRichBubbleHtml(text);
+  const body = document.createElement('div');
+  body.innerHTML = formatRichBubbleHtml(text);
+  div.appendChild(body);
+  const meta = document.createElement('div');
+  meta.className = 'bubble-meta';
+  const time = document.createElement('span');
+  time.textContent = formatBubbleTime(createdAt);
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.textContent = 'Salin';
+  copyBtn.title = 'Salin teks';
+  copyBtn.addEventListener('click', async () => {
+    if (await copyPlainText(String(text || ''))) {
+      copyBtn.textContent = 'Tersalin';
+      setTimeout(() => { copyBtn.textContent = 'Salin'; }, 1500);
+    }
+  });
+  meta.appendChild(time);
+  meta.appendChild(copyBtn);
+  div.appendChild(meta);
   $('messages-box').appendChild(div);
   $('messages-box').scrollTop = $('messages-box').scrollHeight;
+}
+const ATTACH_MAX_FILES = 5;
+const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
+const ATTACH_OK_TYPES = /^(application\/pdf|image\/(png|jpe?g|webp|heic|heif|gif))$/i;
+const pendingFiles = [];
+function renderAttachStrip() {
+  const strip = $('attach-strip');
+  strip.innerHTML = '';
+  strip.hidden = pendingFiles.length === 0;
+  pendingFiles.forEach((f, idx) => {
+    const chip = document.createElement('div');
+    chip.className = 'attach-chip';
+    const name = document.createElement('span');
+    name.textContent = f.name;
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.textContent = '×';
+    rm.title = 'Hapus lampiran';
+    rm.addEventListener('click', () => {
+      pendingFiles.splice(idx, 1);
+      renderAttachStrip();
+    });
+    chip.appendChild(name);
+    chip.appendChild(rm);
+    strip.appendChild(chip);
+  });
+}
+function addPendingFiles(fileList) {
+  for (const f of Array.from(fileList || [])) {
+    if (pendingFiles.length >= ATTACH_MAX_FILES) {
+      showPopupModal(`Maksimal ${ATTACH_MAX_FILES} lampiran per pesan.`, { title: 'Lampiran', type: 'error' });
+      break;
+    }
+    if (!ATTACH_OK_TYPES.test(f.type || '')) {
+      showPopupModal('Lampiran harus berupa PDF atau gambar (PNG, JPG, WEBP).', { title: 'Lampiran', type: 'error' });
+      continue;
+    }
+    if (f.size > ATTACH_MAX_BYTES) {
+      showPopupModal('Ukuran lampiran maksimal 10 MB per berkas.', { title: 'Lampiran', type: 'error' });
+      continue;
+    }
+    let file = f;
+    if (!file.name || file.name === 'image.png') {
+      const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      file = new File([f], `tempel-${Date.now()}.${ext}`, { type: f.type });
+    }
+    pendingFiles.push(file);
+  }
+  renderAttachStrip();
+}
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+    reader.onerror = () => reject(reader.error || new Error('Gagal membaca berkas.'));
+    reader.readAsDataURL(file);
+  });
 }
 let agentProgressTimer = null;
 function hideAgentProgress() {
@@ -484,7 +585,7 @@ async function refreshThreadState(forceRender = false) {
     if (forceRender || newMsgSig !== state.lastMessagesSig) {
       state.lastMessagesSig = newMsgSig;
       $('messages-box').innerHTML = '';
-      msgs.forEach((m) => appendBubble(m.text, m.sender));
+      msgs.forEach((m) => appendBubble(m.text, m.sender, m.created_at));
     }
     state.intent = detail.kode_surat || detail.intent || null;
     state.slots = detail.collected_slots || {};
@@ -511,26 +612,36 @@ async function refreshThreadState(forceRender = false) {
 }
 async function sendMessage(text) {
   const clean = String(text || '').trim();
-  if (!clean) return;
+  const files = pendingFiles.slice();
+  if (!clean && files.length === 0) return;
   if (!state.threadId) await initNewThread();
-  if (canSubmitNow() && SUBMIT_TRIGGER_PHRASES.has(clean.toLowerCase())) {
+  if (files.length === 0 && canSubmitNow() && SUBMIT_TRIGGER_PHRASES.has(clean.toLowerCase())) {
     $('chat-input').value = '';
     await createAndIssueSurat();
     return;
   }
   state.lastMessagesSig = '';
-  appendBubble(clean, 'user');
+  const shown = clean || `Mengunggah ${files.length} berkas lampiran`;
+  appendBubble(files.length ? `${shown}\n(Lampiran: ${files.map((f) => f.name).join(', ')})` : shown, 'user');
   $('chat-input').value = '';
   $('btn-send').disabled = true;
   $('action-bar').innerHTML = '';
   state.lastActionSig = '';
   showAgentProgress('chat');
   try {
-    await apiCall({
+    const request = {
       method: 'POST',
       endpoint: `/api/surat/chat/${state.threadId}/`,
       body: { message: clean },
-    });
+    };
+    if (files.length) {
+      request.attachments = await Promise.all(
+        files.map(async (f) => ({ name: f.name, type: f.type, dataBase64: await fileToBase64(f) })),
+      );
+    }
+    await apiCall(request);
+    pendingFiles.length = 0;
+    renderAttachStrip();
     await refreshThreadState(true);
   } catch (err) {
     showPopupModal(cleanIpcError(err, "Terjadi kendala."), { title: "Gagal", type: "error" });
@@ -943,6 +1054,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
     void sendMessage($('chat-input').value);
+  });
+  $('btn-attach').addEventListener('click', () => $('attach-input').click());
+  $('attach-input').addEventListener('change', (e) => {
+    addPendingFiles(e.target.files);
+    e.target.value = '';
+  });
+  $('chat-input').addEventListener('paste', (e) => {
+    const files = Array.from(e.clipboardData?.files || []);
+    if (files.length) {
+      e.preventDefault();
+      addPendingFiles(files);
+    }
   });
   $('chat-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
