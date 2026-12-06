@@ -51,10 +51,10 @@ const formatMessageTime = (msg: { created_at?: string; timestamp?: string }) => 
   if (msg.created_at) {
     const d = new Date(msg.created_at);
     if (!Number.isNaN(d.getTime())) {
-      return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false });
+      return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false }).replace(".", ":");
     }
   }
-  return msg.timestamp || "";
+  return (msg.timestamp || "").replace(".", ":");
 };
 
 const copyTextToClipboard = async (text: string): Promise<boolean> => {

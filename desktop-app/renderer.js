@@ -79,7 +79,7 @@ function formatRichBubbleHtml(rawText) {
 function formatBubbleTime(value) {
   const d = value ? new Date(value) : new Date();
   const ok = !Number.isNaN(d.getTime());
-  return (ok ? d : new Date()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return (ok ? d : new Date()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }).replace('.', ':');
 }
 async function copyPlainText(text) {
   try {
