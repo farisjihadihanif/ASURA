@@ -63,3 +63,26 @@ class HardenPasswordsCommandTests(TestCase):
         identify_hasher(user.password)
         res = APIClient().post("/api/accounts/login/", {"identifier": "plainsec", "password": "rahasia-lama-123"}, format="json")
         self.assertEqual(res.status_code, 200)
+
+
+from django.test import TestCase as _TC
+
+
+class MePayloadSiaFlagTests(_TC):
+    def test_new_student_is_flagged_unsynced_until_sia_data_exists(self):
+        from accounts.models import Department, Faculty, Student, User
+        from accounts.views import _build_me_payload
+
+        fak = Faculty.objects.create(nama_fakultas="Sains dan Teknologi")
+        prodi = Department.objects.create(nama_prodi="Informatika", fakultas=fak)
+        user = User.objects.create(
+            nama="Tes Mahasiswa", email="tes@student.uin-suka.ac.id", nip_nim="23100000001", role="STUDENT"
+        )
+        stu = Student.objects.create(
+            nim="23100000001", user=user, fakultas=fak, prodi=prodi, tahun_akademik="2026/2027", tahun_masuk=2023
+        )
+        self.assertFalse(_build_me_payload(user)["profile"]["sia_synced"])
+        stu.ipk_kumulatif = 3.5
+        stu.total_sks_lulus = 100
+        stu.save()
+        self.assertTrue(_build_me_payload(user)["profile"]["sia_synced"])

@@ -974,6 +974,12 @@ class ChatSessionMessageAPIView(APIView):
                 except Exception:
                     lbl = c
                 action_options.append({"label": lbl, "value": c})
+        elif session_data.get("field_suggestions") and not surat_is_complete:
+            action_required = "field_suggestion"
+            action_options = [
+                {"label": str(s), "value": str(s)}
+                for s in (session_data.get("field_suggestions") or [])
+            ]
 
         missing_fields = (
             [
@@ -1206,6 +1212,12 @@ class ChatSessionMessageAPIView(APIView):
                 except Exception:
                     lbl = c
                 action_options.append({"label": lbl, "value": c})
+        elif session_data.get("field_suggestions") and not surat_is_complete:
+            action_required = "field_suggestion"
+            action_options = [
+                {"label": str(s), "value": str(s)}
+                for s in (session_data.get("field_suggestions") or [])
+            ]
 
         missing_fields = (
             [

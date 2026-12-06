@@ -71,6 +71,12 @@ def _build_me_payload(user_obj: User) -> dict:
                 "status_krs_skripsi": bool(student.status_krs_skripsi),
                 "catatan_pelanggaran_etik": bool(student.catatan_pelanggaran_etik),
                 "status_disiplin_kampus": bool(student.status_disiplin_kampus),
+                # Data akademik dianggap sudah sinkron bila SIA pernah mengisi IPK/SKS/KRS (default akun baru semuanya kosong).
+                "sia_synced": bool(
+                    (student.ipk_kumulatif or 0) > 0
+                    or (student.total_sks_lulus or 0) > 0
+                    or (student.krs_aktif_json or "").strip()
+                ),
             }
     elif user_obj.role == "LECTURER":
         lecturer = Lecturer.objects.select_related("fakultas").filter(user=user_obj).first()

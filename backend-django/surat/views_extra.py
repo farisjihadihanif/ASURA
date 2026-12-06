@@ -491,12 +491,17 @@ class SuratDeliverEmailAPIView(APIView):
         id_word = "NIP" if surat_req.requester_role == "LECTURER" else "NIM"
         requester_nama = getattr(surat_req.requester_user, "nama", None) or "-"
         requester_id = surat_req.requester_identifier or "-"
-        subject = f"Dokumen Resmi: {surat_req.kode_surat.nama_surat} ({surat_req.nomor_surat_resmi or surat_req.id})"
+        # Label "ASURA Created" diganti nama lengkap aplikasi pada email; NIM/NIP kosong (akun umum) tidak ditampilkan.
+        nama_surat_email = str(surat_req.kode_surat.nama_surat or "").replace(
+            "ASURA Created", "ASURA - Auto Surat Reasoning Agent"
+        )
+        subject = f"Dokumen Resmi: {nama_surat_email} ({surat_req.nomor_surat_resmi or surat_req.id})"
+        id_part = f" ({id_word}: {requester_id})" if str(requester_id).strip() not in ("", "-") else ""
         body = (
             f"Yth. Penerima,\n\n"
-            f"Berikut kami lampirkan dokumen resmi {surat_req.kode_surat.nama_surat} "
-            f"atas nama {requester_nama} ({id_word}: {requester_id}).\n\n"
-            f"Terima kasih,\nASURA Persuratan Kampus"
+            f"Berikut kami lampirkan dokumen resmi {nama_surat_email} "
+            f"atas nama {requester_nama}{id_part}.\n\n"
+            f"Terima kasih,\nASURA - Auto Surat Reasoning Agent"
         )
         # Surat resmi kampus dikirim atas nama ASURA; surat mandiri dikirim atas nama pembuat surat (Reply-To ke emailnya).
         sender_name = None

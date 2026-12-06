@@ -245,6 +245,72 @@ def get_effective_required_fields(surat_type) -> list:
         return []
 
 
+_SWITCH_WORD_RE = re.compile(r"\b(ganti|beralih|pindah|ubah|batalkan)\b")
+_REQUEST_VERBS = {
+    "buat", "buatkan", "bikin", "bikinkan", "ajukan", "mengajukan", "minta",
+    "butuh", "perlu", "mau", "ingin", "pengen", "pengin",
+}
+_HELP_QUESTION_RE = re.compile(
+    r"(\?|\b(contoh(?:nya)?|misal(?:nya)?|maksud(?:nya)?|gimana|bagaimana|bingung|apa\s+(?:aja|saja|ya|itu))\b)"
+)
+
+
+def _is_explicit_switch_request(message: str, detected_kode: str, active_intent: str, new_nama: str = "") -> bool:
+    """
+    Peralihan jenis surat hanya ditawarkan bila pengguna JELAS meminta surat lain.
+    Kata isian seperti "beasiswa" atau "sakit" di tengah pengisian bukan perintah ganti surat.
+    """
+    low = (message or "").lower()
+    active = str(active_intent or "").upper()
+    detected = str(detected_kode or "").upper()
+    if not detected or detected == active:
+        return False
+    # Surat mandiri tidak punya peralihan antarjenis custom.
+    if active.startswith("CUSTOM") and detected.startswith("CUSTOM"):
+        return False
+    if re.search(r"\b" + re.escape(detected.lower()) + r"\b", low):
+        return True
+    if new_nama and new_nama.lower() in low:
+        return True
+    tokens = set(re.findall(r"\w+", low))
+    if "surat" not in tokens:
+        return False
+    return bool(_SWITCH_WORD_RE.search(low)) or bool(tokens & _REQUEST_VERBS)
+
+
+def _is_help_question(message: str) -> bool:
+    msg = (message or "").strip().lower()
+    return bool(msg) and len(msg) <= 140 and bool(_HELP_QUESTION_RE.search(msg))
+
+
+_FIELD_EXAMPLES = {
+    "keperluan_surat": [
+        "Pengajuan beasiswa",
+        "Tunjangan orang tua / wali",
+        "Pengurusan BPJS atau asuransi",
+        "Persyaratan administrasi bank",
+        "Pembuatan paspor atau visa",
+    ],
+    "nama_beasiswa": ["LPDP", "Beasiswa Unggulan Kemendikbud", "Beasiswa Bank Indonesia"],
+}
+
+
+def _field_examples(item: dict, kode_surat: str) -> list:
+    """Contoh isian untuk satu parameter: diambil dari deskripsi '(misal ...)' lalu dilengkapi daftar baku."""
+    field = str(item.get("field") or "")
+    if str(kode_surat or "").upper().startswith("CUSTOM"):
+        return []
+    found = []
+    desc = str(item.get("description") or "")
+    m = re.search(r"\((?:misal|contoh|mis\.)[^)]*?\s([^)]+)\)", desc, flags=re.I)
+    if m:
+        found = [p.strip().strip(".") for p in m.group(1).split(",") if p.strip()]
+    for ex in _FIELD_EXAMPLES.get(field, []):
+        if ex.lower() not in {f.lower() for f in found}:
+            found.append(ex)
+    return [f[:1].upper() + f[1:] for f in found][:5]
+
+
 def handle_incoming_chat_with_redis(
     thread_id: str, 
     user_message: str, 
@@ -461,7 +527,12 @@ def handle_incoming_chat_with_redis(
         return format_out_of_context_response(cleaned_msg)
 
     # 5. KASUS B: Intent sudah terkunci, tapi user mendadak menyebutkan intent BARU
-    if detected_kode_surat and detected_kode_surat != active_intent:
+    if detected_kode_surat and detected_kode_surat != active_intent and _is_explicit_switch_request(
+        cleaned_msg,
+        detected_kode_surat,
+        active_intent,
+        getattr(SuratType.objects.filter(kode_surat=detected_kode_surat).first(), "nama_surat", ""),
+    ):
         old_surat = SuratType.objects.get(kode_surat=active_intent)
         new_surat = SuratType.objects.get(kode_surat=detected_kode_surat)
         
@@ -649,7 +720,7 @@ def handle_switch_confirmation_redis(user_message: str, thread_id: str, session_
         except SuratType.DoesNotExist:
             nama_surat = active_code or "Surat Aktif"
             
-        slot_reply = process_slot_filling_redis("", session_data, is_initial_turn=False)
+        slot_reply = process_slot_filling_redis("", session_data, is_initial_turn=True)
         return (
             f"Baik, peralihan dibatalkan. Kita tetap melanjutkan pengisian untuk **{nama_surat}**.\n\n"
             f"{slot_reply}"
@@ -767,7 +838,28 @@ def process_slot_filling_redis(
 
     required_fields = get_effective_required_fields(surat_type)
     current_slots = session_data.get("slots", {})
-    
+    session_data.pop("field_suggestions", None)
+
+    # Pertanyaan bantuan ("contohnya apa?") dijawab dengan contoh isian, BUKAN dianggap jawaban parameter.
+    if not is_initial_turn and not attachments and user_message and _is_help_question(user_message):
+        _pending = [
+            item for item in required_fields
+            if not (item.get("field") in current_slots and bool(current_slots[item.get("field")]))
+        ]
+        if _pending:
+            _item = _pending[0]
+            _label = str(_item.get("label") or _item.get("field")).strip()
+            _examples = _field_examples(_item, surat_type.kode_surat)
+            _desc = str(_item.get("description") or "").strip()
+            _lines = [f"Untuk **{_label}** pada {surat_type.nama_surat}, tulis tujuan atau keperluan surat Anda secara singkat."]
+            if _desc and not _examples:
+                _lines.append(_desc)
+            if _examples:
+                _lines.append("Contoh isian:\n" + "\n".join(f"- {e}" for e in _examples))
+                session_data["field_suggestions"] = _examples
+            _lines.append("Silakan ketik salah satu atau tulis keperluan Anda sendiri.")
+            return "\n\n".join(_lines)
+
     main_slots_complete = bool(required_fields) and all(
         item.get("field") in current_slots and bool(current_slots[item.get("field")])
         for item in required_fields
@@ -960,6 +1052,10 @@ def process_slot_filling_redis(
                 return re.sub(r'\bsurat\s+Surat\b', 'Surat', msg_out)
             msg_inv = format_invalid_input_response(surat_type.nama_surat, missing_labels)
             return re.sub(r'\bsurat\s+Surat\b', 'Surat', msg_inv)
+
+        _first_examples = _field_examples(missing_items[0], surat_type.kode_surat)
+        if _first_examples:
+            session_data["field_suggestions"] = _first_examples
 
         # STATE 2: Penanganan Parameter Tidak Lengkap (Missing Entities)
         # LLM DILARANG menampilkan parameter yang sudah ada.

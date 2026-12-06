@@ -14,7 +14,7 @@ STOP_WORDS = {
 
 # Tepat 13 jenis surat resmi autosurat.uin-suka.ac.id + CUSTOM-SAKIT
 EXPLICIT_PHRASE_MAPPINGS = [
-    (r'\b(masih\s+kuliah|aktif\s+kuliah|kuliah\s+aktif)\b', 'SK-MK'),
+    (r'\b(masih\s+kuliah|aktif\s+kuliah|kuliah\s+aktif|keterangan\s+aktif|surat\s+aktif|mahasiswa\s+aktif|status\s+aktif)\b', 'SK-MK'),
     (r'\b(berkelakuan\s+baik)\b', 'SK-BB'),
     (r'\b(habis\s+teori)\b', 'SK-HT'),
     (r'\b(tidak\s+sedang\s+menerima\s+beasiswa|tidak\s+menerima\s+beasiswa|bebas\s+beasiswa)\b', 'SK-TB'),
