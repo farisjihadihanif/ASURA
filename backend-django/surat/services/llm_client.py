@@ -318,7 +318,7 @@ def normalize_json_for_schema(
     return json.dumps(data, ensure_ascii=False)
 
 
-def _call_openai_compatible(
+def _call_openai_compatible_once(
     *,
     provider: str,
     base_url: str,
@@ -475,6 +475,68 @@ def _call_openai_compatible(
         provider=provider,
         status_code=502,
     )
+
+
+_DISCOVERED_MODELS: Dict[str, Tuple[float, List[str]]] = {}
+_NON_CHAT_HINTS = (
+    "whisper", "tts", "guard", "embed", "moderation", "orpheus", "playai", "transcribe",
+    "image", "vision-preview", "safeguard", "rerank", "diffusion",
+)
+
+
+def _discover_chat_models(provider: str, base_url: str, api_key: str) -> List[str]:
+    """Ambil daftar model yang BENAR-BENAR tersedia di akun (nama model default bisa usang)."""
+    cached = _DISCOVERED_MODELS.get(provider)
+    if cached and time.time() - cached[0] < 3600:
+        return list(cached[1])
+    found: List[str] = []
+    try:
+        resp = requests.get(
+            base_url.rstrip("/") + "/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            ids = [str(m.get("id") or "") for m in (resp.json().get("data") or []) if isinstance(m, dict)]
+            ids = [i for i in ids if i and not any(h in i.lower() for h in _NON_CHAT_HINTS)]
+            if provider == "openrouter":
+                ids = [i for i in ids if i.endswith(":free")]
+
+            def _score(i: str) -> int:
+                low = i.lower()
+                sc = 0
+                for k, w in (("llama-3.3", 5), ("gpt-oss", 5), ("llama-4", 4), ("qwen", 4), ("kimi", 3), ("gemma", 2), ("instruct", 1)):
+                    if k in low:
+                        sc += w
+                if any(k in low for k in ("120b", "70b", "scout", "maverick", "32b")):
+                    sc += 2
+                return -sc
+
+            found = sorted(ids, key=_score)[:6]
+        else:
+            logger.warning("Gagal mengambil daftar model %s (HTTP %s).", provider, resp.status_code)
+    except Exception as exc:
+        logger.warning("Gagal mengambil daftar model %s: %s", provider, exc)
+    _DISCOVERED_MODELS[provider] = (time.time(), found)
+    if found:
+        logger.warning("Model otomatis untuk %s: %s", provider, ", ".join(found))
+    return found
+
+
+def _call_openai_compatible(*, provider: str, base_url: str, api_key: str, models: List[str], **kwargs) -> SimpleNamespace:
+    try:
+        return _call_openai_compatible_once(
+            provider=provider, base_url=base_url, api_key=api_key, models=models, **kwargs
+        )
+    except LLMProviderError as exc:
+        if exc.status_code not in (404, 400) or provider not in ("groq", "openrouter", "openai"):
+            raise
+        extra = [m for m in _discover_chat_models(provider, base_url, api_key) if m not in models]
+        if not extra:
+            raise
+        return _call_openai_compatible_once(
+            provider=provider, base_url=base_url, api_key=api_key, models=extra, **kwargs
+        )
 
 
 def _call_gemini(
