@@ -9,6 +9,7 @@
   Menu,
   Notification,
   dialog,
+  safeStorage,
 } = require("electron");
 const crypto = require("node:crypto");
 const path = require("node:path");
@@ -50,10 +51,23 @@ let queuedDesktopOAuthUrl =
 let pendingGoogleLoginError = "";
 const SESSION_FILE = path.join(app.getPath("userData"), "asura-session.json");
 const PRINT_BRIDGE_PORT = 38911;
+const SESSION_ENC_PREFIX = "ENC1:";
 function readSession() {
   try {
     if (fs.existsSync(SESSION_FILE)) {
-      return JSON.parse(fs.readFileSync(SESSION_FILE, "utf8"));
+      const text = fs.readFileSync(SESSION_FILE, "utf8").replace(/^\uFEFF/, "");
+      if (text.startsWith(SESSION_ENC_PREFIX)) {
+        if (safeStorage.isEncryptionAvailable()) {
+          return JSON.parse(
+            safeStorage.decryptString(
+              Buffer.from(text.slice(SESSION_ENC_PREFIX.length), "base64"),
+            ),
+          );
+        }
+      } else {
+        // Sesi lama (teks biasa) tetap dibaca, lalu otomatis terenkripsi saat disimpan berikutnya.
+        return JSON.parse(text);
+      }
     }
   } catch {}
   return { access: null, refresh: null, user: null };
@@ -61,7 +75,11 @@ function readSession() {
 function writeSession(data) {
   try {
     fs.mkdirSync(path.dirname(SESSION_FILE), { recursive: true });
-    fs.writeFileSync(SESSION_FILE, JSON.stringify(data, null, 2), "utf8");
+    const json = JSON.stringify(data);
+    const payload = safeStorage.isEncryptionAvailable()
+      ? SESSION_ENC_PREFIX + safeStorage.encryptString(json).toString("base64")
+      : json;
+    fs.writeFileSync(SESSION_FILE, payload, { encoding: "utf8", mode: 0o600 });
   } catch (err) {
     console.error("[ASURA] Gagal menyimpan sesi:", err);
   }
@@ -460,6 +478,8 @@ async function printPdfDirectToPrinter(requestId, deviceName = "") {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      javascript: false,
       paintWhenInitiallyHidden: true,
     },
   });
@@ -530,6 +550,8 @@ async function savePdfCopy(requestId) {
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: true,
+        javascript: false,
         paintWhenInitiallyHidden: true,
       },
     });
@@ -864,7 +886,22 @@ function registerIpc() {
       assertTrustedSender(event);
       if (requestId) return printPdfDirectToPrinter(requestId, deviceName);
       if (!filePath) throw new Error("Berkas PDF tidak ditemukan.");
-      await shell.openPath(filePath);
+      // Hanya PDF di folder Unduhan/Temp/data aplikasi yang boleh dibuka (cegah pembukaan berkas/program sembarang).
+      const resolvedPdf = path.resolve(String(filePath));
+      const allowedRoots = [
+        app.getPath("downloads"),
+        app.getPath("temp"),
+        app.getPath("userData"),
+      ].map((p) => path.resolve(p));
+      const isAllowedPdf =
+        resolvedPdf.toLowerCase().endsWith(".pdf") &&
+        allowedRoots.some(
+          (root) =>
+            resolvedPdf.toLowerCase() === root.toLowerCase() ||
+            resolvedPdf.toLowerCase().startsWith(root.toLowerCase() + path.sep),
+        );
+      if (!isAllowedPdf) throw new Error("Berkas tidak diizinkan untuk dibuka.");
+      await shell.openPath(resolvedPdf);
       return { mode: "open-pdf" };
     },
   );

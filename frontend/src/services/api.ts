@@ -22,9 +22,46 @@ api.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
+let refreshInFlight: Promise<string | null> | null = null;
+
+// Perbarui access token diam-diam memakai refresh token agar pengguna tidak terlempar ke halaman login.
+function refreshAccessToken(): Promise<string | null> {
+  if (!refreshInFlight) {
+    const refresh = localStorage.getItem("asura_refresh_token");
+    refreshInFlight = (async () => {
+      if (!refresh) return null;
+      try {
+        const res = await axios.post(`${API_BASE_URL}/api/accounts/token/refresh/`, { refresh });
+        const access = res.data?.access as string | undefined;
+        if (access) {
+          localStorage.setItem("asura_access_token", access);
+          return access;
+        }
+      } catch {
+        // refresh token tidak valid / kedaluwarsa -> lanjut ke alur logout di bawah
+      }
+      return null;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
 api.interceptors.response.use(
   (response) => response,
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
+    const original = error.config as (InternalAxiosRequestConfig & { _retried?: boolean }) | undefined;
+    const requestUrl = String(original?.url || "");
+    const isAuthCall = /\/accounts\/(login|register|token\/refresh|google)/.test(requestUrl);
+    if (error.response && error.response.status === 401 && original && !original._retried && !isAuthCall) {
+      original._retried = true;
+      const freshAccess = await refreshAccessToken();
+      if (freshAccess) {
+        original.headers.Authorization = `Bearer ${freshAccess}`;
+        return api(original);
+      }
+    }
     if (error.response && error.response.status === 401) {
       const path = window.location.pathname;
       if (!path.includes("/login") && !path.includes("/verify")) {

@@ -173,7 +173,7 @@ export interface NotificationItem {
 }
 
 export interface VerificationData {
-  status: "VALID" | "INVALID";
+  status: "VALID" | "INVALID" | "REVOKED";
   message: string;
   detail_surat?: {
     nomor_surat_resmi: string | null;

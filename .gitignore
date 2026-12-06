@@ -32,3 +32,6 @@ PLANNING_V2.md
 db.sqlite3-wal
 db.sqlite3-shm
 *.zip
+
+# data kampus mentah (tidak dipakai runtime)
+data-master-kampus.xlsx
