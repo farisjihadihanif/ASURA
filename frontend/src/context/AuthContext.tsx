@@ -95,8 +95,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const verifyRegistrationOtp = async (challengeId: string, code: string): Promise<User> => {
     const res = await authService.verifyRegistrationOtp(challengeId, code);
-    setUser(res.user);
-    return res.user;
+    // Respons register tidak memuat profil lengkap (mis. sia_synced); ambil /me agar popup & status akademik akurat.
+    const fullUser = await authService.getMe().catch(() => res.user);
+    setUser(fullUser);
+    return fullUser;
   };
 
   const updateProfile = async (payload: { nama?: string; username?: string; email?: string; avatar_url?: string }): Promise<User> => {

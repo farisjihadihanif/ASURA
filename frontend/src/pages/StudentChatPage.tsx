@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import authService from "../services/authService";
 import suratService from "../services/suratService";
 import { extractErrorMessage } from "../services/api";
 import StudentSidebar from "../components/StudentSidebar";
@@ -45,7 +46,7 @@ const SUBMIT_TRIGGER_PHRASES = new Set([
   "submit",
 ]);
 export const StudentChatPage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
   const canRequestCampusDocs = Boolean(
     user?.role === "STUDENT" && user.campus_documents_enabled,
   );
@@ -91,6 +92,15 @@ export const StudentChatPage: React.FC = () => {
   const [previewPdfId, setPreviewPdfId] = useState<number | null>(null);
   const [campusPopupMessage, setCampusPopupMessage] = useState<string | null>(null);
   const [siaPopupOpen, setSiaPopupOpen] = useState(false);
+  const [siaFormOpen, setSiaFormOpen] = useState(false);
+  const [siaSessionId, setSiaSessionId] = useState("");
+  const [siaCaptchaImg, setSiaCaptchaImg] = useState("");
+  const [siaPassword, setSiaPassword] = useState("");
+  const [siaCaptchaInput, setSiaCaptchaInput] = useState("");
+  const [siaLoadingCaptcha, setSiaLoadingCaptcha] = useState(false);
+  const [siaSyncing, setSiaSyncing] = useState(false);
+  const [siaError, setSiaError] = useState("");
+  const [siaDone, setSiaDone] = useState("");
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollInFlightRef = useRef(false);
@@ -143,6 +153,52 @@ export const StudentChatPage: React.FC = () => {
       setSiaPopupOpen(true);
     }
   }, [user, needsSiaSync]);
+
+  const loadSiaCaptcha = async () => {
+    setSiaLoadingCaptcha(true);
+    setSiaError("");
+    setSiaCaptchaInput("");
+    try {
+      const c = await authService.requestSiaCaptcha();
+      setSiaSessionId(c.sia_session_id);
+      setSiaCaptchaImg(c.captcha_image_data_uri);
+    } catch (err) {
+      setSiaError(extractErrorMessage(err, "Gagal memuat CAPTCHA SIA. Coba muat ulang."));
+    } finally {
+      setSiaLoadingCaptcha(false);
+    }
+  };
+  const closeSiaPopup = () => {
+    setSiaPopupOpen(false);
+    setSiaFormOpen(false);
+    setSiaPassword("");
+    setSiaCaptchaInput("");
+    setSiaError("");
+    setSiaDone("");
+  };
+  const submitSiaSync = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!siaSessionId || !siaPassword || !siaCaptchaInput.trim()) return;
+    setSiaSyncing(true);
+    setSiaError("");
+    try {
+      const res = await authService.syncSiaAcademicData({
+        sia_session_id: siaSessionId,
+        password: siaPassword,
+        captcha: siaCaptchaInput.trim(),
+      });
+      setSiaPassword("");
+      setSiaCaptchaInput("");
+      setSiaDone(res.message || "Data akademik berhasil disinkronkan dari SIA.");
+      await refreshUser();
+    } catch (err) {
+      setSiaError(extractErrorMessage(err, "Sinkronisasi SIA gagal. Periksa kata sandi SIA dan kode CAPTCHA."));
+      setSiaCaptchaInput("");
+      void loadSiaCaptcha();
+    } finally {
+      setSiaSyncing(false);
+    }
+  };
 
   // Drag-to-resize desktop sidebar (200px - 420px) + persistensi localStorage
   useEffect(() => {
@@ -872,7 +928,7 @@ export const StudentChatPage: React.FC = () => {
           aria-modal="true"
           aria-labelledby="sia-sync-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#27211e]/50 px-4 py-6 backdrop-blur-[2px]"
-          onClick={() => setSiaPopupOpen(false)}
+          onClick={closeSiaPopup}
         >
           <div
             className="w-full max-w-md rounded-2xl border border-[#eadfd7] bg-[#fffdfa] p-5 sm:p-6 shadow-xl"
@@ -897,7 +953,7 @@ export const StudentChatPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setSiaPopupOpen(false)}
+                onClick={closeSiaPopup}
                 className="p-1.5 rounded-lg text-[#857870] hover:bg-[#fbf5f0] hover:text-[#27211e] transition cursor-pointer"
                 aria-label="Tutup pemberitahuan"
               >
@@ -912,28 +968,115 @@ export const StudentChatPage: React.FC = () => {
             </p>
             <p className="mt-2 text-[11px] leading-relaxed text-[#857870]">
               Kata sandi SIA hanya dipakai sekali untuk menarik data dan tidak
-              disimpan. Anda juga bisa melakukannya kapan saja dari menu
-              Pengaturan.
+              disimpan. Kalau memilih Nanti Saja, Anda tetap bisa melakukannya
+              kapan saja di menu Pengaturan, bagian Status Akademik Mahasiswa.
             </p>
-            <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setSiaPopupOpen(false)}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#eadfd7] bg-white hover:bg-[#fbf5f0] text-xs font-semibold text-[#27211e] transition cursor-pointer"
-              >
-                Nanti Saja
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSiaPopupOpen(false);
-                  navigate("/settings?sia=1");
-                }}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer"
-              >
-                Sinkronkan Sekarang
-              </button>
-            </div>
+            {siaDone ? (
+              <div className="mt-4 space-y-3">
+                <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                  {siaDone}
+                </p>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={closeSiaPopup}
+                    className="px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              </div>
+            ) : siaFormOpen ? (
+              <form className="mt-4 space-y-3" onSubmit={(e) => void submitSiaSync(e)}>
+                <label className="block text-xs font-bold text-[#27211e]">
+                  Kata sandi SIA (akademik.uin-suka.ac.id)
+                  <input
+                    type="password"
+                    value={siaPassword}
+                    onChange={(e) => setSiaPassword(e.target.value)}
+                    autoComplete="off"
+                    placeholder="Masukkan kata sandi SIA Anda"
+                    required
+                    className="mt-1 w-full rounded-xl border border-[#eadfd7] bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#d76b3e]"
+                  />
+                </label>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#27211e]">Kode CAPTCHA SIA</span>
+                    <button
+                      type="button"
+                      onClick={() => void loadSiaCaptcha()}
+                      disabled={siaLoadingCaptcha || siaSyncing}
+                      className="text-xs font-semibold text-[#d76b3e] hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      Muat ulang
+                    </button>
+                  </div>
+                  <div className="mt-1 flex items-center gap-3">
+                    <div className="h-11 min-w-[130px] rounded-xl border border-[#eadfd7] bg-[#fbf5f0] flex items-center justify-center overflow-hidden px-2">
+                      {siaLoadingCaptcha ? (
+                        <span className="text-[11px] text-[#73675f]">Memuat...</span>
+                      ) : siaCaptchaImg ? (
+                        <img src={siaCaptchaImg} alt="CAPTCHA SIA" className="h-9 w-auto object-contain" />
+                      ) : (
+                        <span className="text-[11px] text-rose-600">Gagal muat</span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={siaCaptchaInput}
+                      onChange={(e) => setSiaCaptchaInput(e.target.value)}
+                      autoComplete="off"
+                      placeholder="Ketik angka"
+                      maxLength={10}
+                      required
+                      className="flex-1 min-w-0 rounded-xl border border-[#eadfd7] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#d76b3e]"
+                    />
+                  </div>
+                </div>
+                {siaError && (
+                  <p className="text-xs text-rose-600" role="alert">{siaError}</p>
+                )}
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeSiaPopup}
+                    disabled={siaSyncing}
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#eadfd7] bg-white hover:bg-[#fbf5f0] text-xs font-semibold text-[#27211e] transition cursor-pointer disabled:opacity-50"
+                  >
+                    Nanti Saja
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={siaSyncing || siaLoadingCaptcha || !siaSessionId || !siaPassword || !siaCaptchaInput.trim()}
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer disabled:opacity-50"
+                  >
+                    {siaSyncing ? "Menarik data dari SIA..." : "Sinkronkan"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeSiaPopup}
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#eadfd7] bg-white hover:bg-[#fbf5f0] text-xs font-semibold text-[#27211e] transition cursor-pointer"
+                >
+                  Nanti Saja
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSiaFormOpen(true);
+                    void loadSiaCaptcha();
+                  }}
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d76b3e] hover:bg-[#c35d32] text-xs font-bold text-white transition cursor-pointer"
+                >
+                  Sinkronkan Sekarang
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
