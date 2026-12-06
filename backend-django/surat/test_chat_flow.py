@@ -151,3 +151,92 @@ class CustomLetterExtractionTests(SimpleTestCase):
 
         t = normalize_letter_title(self.MSG)
         self.assertTrue(t.endswith("Interaktif"), t)
+
+
+class CustomLetterRevisionTests(TestCase):
+    def setUp(self):
+        from accounts.models import User
+        from surat.models import ChatThread, SuratRequest, SuratType
+
+        self.user = User.objects.create_user(
+            email="umum@example.com", password="Passw0rd!x", nama="Umum Tester", role="GENERAL"
+        ) if hasattr(User.objects, "create_user") else User.objects.create(
+            email="umum@example.com", nama="Umum Tester", role="GENERAL"
+        )
+        ensure_campus_surat_types()
+        self.st, _ = SuratType.objects.get_or_create(
+            kode_surat="CUSTOM-UMUM", defaults={"nama_surat": "Surat Umum (ASURA Created)"}
+        )
+        self.thread = ChatThread.objects.create(user=self.user, title="Uji")
+        self.req = SuratRequest.objects.create(
+            account_user=self.user,
+            kode_surat=self.st,
+            status="APPROVED",
+            payload_data={
+                "judul_surat": "Surat Izin Tidak Mengikuti Kelas",
+                "instansi_tujuan": "surat izin lama",
+                "keperluan_surat": "Sedang ada acara",
+            },
+            final_approved_content="Dengan hormat,\n\nSaya memohon izin tidak mengikuti kelas karena ada acara.",
+            ai_original_draft="x",
+            chat_thread=self.thread,
+        )
+
+    def test_non_revision_message_is_ignored(self):
+        from surat.services.custom_letter_revision import revise_latest_custom_letter
+
+        self.assertIsNone(revise_latest_custom_letter(self.thread, "terima kasih ya"))
+        self.assertIsNone(revise_latest_custom_letter(self.thread, "bisa buat surat apa aja?"))
+        self.assertIsNone(revise_latest_custom_letter(self.thread, "buat surat baru untuk bank"))
+
+    def test_recipient_change_without_llm(self):
+        from unittest.mock import patch
+        from surat.services import custom_letter_revision as rev
+
+        with patch.object(rev, "_llm_revision", return_value=None), patch(
+            "surat.views_extra._regenerate_official_pdf_for_request", return_value=""
+        ):
+            reply = rev.revise_latest_custom_letter(self.thread, "kepada nya ganti jadi Pak Agung Fatwanto")
+        self.assertIn("Pak Agung Fatwanto", reply)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.payload_data["instansi_tujuan"], "Pak Agung Fatwanto")
+        self.assertEqual(self.req.status, "APPROVED")
+
+    def test_llm_revision_updates_body(self):
+        from unittest.mock import patch
+        from surat.services import custom_letter_revision as rev
+
+        fake = {
+            "judul_surat": "Surat Izin Tidak Mengikuti Perkuliahan Perancangan Komputasi Interaktif",
+            "instansi_tujuan": None,
+            "keperluan_surat": None,
+            "body": "Dengan hormat,\n\nSaya memohon izin untuk tidak mengikuti perkuliahan Perancangan Komputasi Interaktif pada 7-14 Desember 2026 karena mengikuti acara di Semarang.",
+            "ringkasan": "Judulnya sudah kulengkapi dan isi suratnya kusesuaikan.",
+        }
+        with patch.object(rev, "_llm_revision", return_value=fake), patch(
+            "surat.views_extra._regenerate_official_pdf_for_request", return_value=""
+        ):
+            reply = rev.revise_latest_custom_letter(self.thread, "judulnya kepotong, lengkapi")
+        self.assertIn("Judulnya sudah kulengkapi", reply)
+        self.req.refresh_from_db()
+        self.assertTrue(self.req.payload_data["judul_surat"].endswith("Interaktif"))
+        self.assertIn("7-14 Desember 2026", self.req.final_approved_content)
+
+
+class LongCustomMessageTests(SimpleTestCase):
+    def test_long_message_recipient_is_clean(self):
+        from surat.services.chat_workflow import extract_composite_slots_deterministically
+
+        fields = [
+            {"field": "judul_surat"},
+            {"field": "instansi_tujuan"},
+            {"field": "keperluan_surat"},
+        ]
+        msg = (
+            "surat izin tidak mengikuti kelas ke pak agung fatwanto dalam matkul Perancangan Komputasi "
+            "Interaktif (PKI) hari senin tanggal 7 Desember 2026 sampai Senin 14 Desember 2026 "
+            "alasan sedang ada acara Nation Building Djarum di semarang"
+        )
+        got = extract_composite_slots_deterministically(msg, fields, {})
+        self.assertEqual(got["instansi_tujuan"], "Pak Agung Fatwanto")
+        self.assertTrue(got["keperluan_surat"].lower().startswith("sedang ada acara"))

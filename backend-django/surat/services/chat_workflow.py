@@ -345,6 +345,17 @@ def handle_incoming_chat_with_redis(
     except Exception:
         logger.exception("Penanganan revisi gagal, lanjut alur biasa")
 
+    # 0b. Revisi surat umum yang baru jadi ("kepadanya ganti jadi Pak Agung", "judulnya kepotong", dst.)
+    if thread_obj is not None and not active_intent and not waiting_confirmation and not waiting_clarification:
+        try:
+            from .custom_letter_revision import revise_latest_custom_letter
+
+            _revised = revise_latest_custom_letter(thread_obj, cleaned_msg)
+            if _revised:
+                return _revised
+        except Exception:
+            logger.exception("Revisi surat umum gagal, lanjut alur biasa")
+
     # 1. Cek apakah sedang menunggu konfirmasi switch intent
     if waiting_confirmation:
         return handle_switch_confirmation_redis(cleaned_msg, thread_id, session_data, thread_obj)
@@ -805,7 +816,7 @@ def extract_composite_slots_deterministically(
     if "instansi_tujuan" in required_field_keys and "judul_surat" in required_field_keys:
         m_rcpt = re.search(
             r"\b(?:ke|kepada)\s+((?:pak|bu|bapak|ibu|dr\.?|prof\.?|kaprodi|dekan|rektor|ketua|kepala)\b[A-Za-z0-9\.\s]+?)"
-            r"(?=\s+(?:karena|krn|sebab|dikarenakan|lantaran|untuk|dengan|agar|supaya|tanggal|tgl|pada|hari)\b|[,.;\n]|$)",
+            r"(?=\s+(?:karena|krn|sebab|dikarenakan|lantaran|untuk|dengan|agar|supaya|tanggal|tgl|pada|hari|dalam|di|matkul|mata\s+kuliah|mk|kelas|alasan|soalnya|krena)\b|\s*[,.;\n(]|$)",
             msg,
             re.IGNORECASE,
         )
@@ -813,7 +824,7 @@ def extract_composite_slots_deterministically(
             rcpt = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in m_rcpt.group(1).split())
             if len(rcpt) >= 3:
                 extracted["instansi_tujuan"] = rcpt
-        m_why = re.search(r"\b(?:karena|krn|sebab|dikarenakan|lantaran)\s+(.{4,}?)\s*$", msg, re.IGNORECASE | re.DOTALL)
+        m_why = re.search(r"\b(?:karena|krn|sebab|dikarenakan|lantaran|alasan(?:nya)?)\s+(.{4,}?)\s*$", msg, re.IGNORECASE | re.DOTALL)
         if m_why and "keperluan_surat" in required_field_keys:
             why = _formalize(m_why.group(1))
             if len(why) >= 4:

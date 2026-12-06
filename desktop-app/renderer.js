@@ -139,7 +139,7 @@ function handleSessionInvalid() {
   hideAgentProgress();
   applyAuthState(null);
   showPopupModal(
-    'Akun Anda tidak ditemukan atau sesinya sudah berakhir (misalnya akun sudah dihapus oleh administrator). Silakan masuk kembali, atau daftar akun baru.',
+    'Akun Anda tidak ditemukan atau sesi telah berakhir. Silakan masuk kembali.',
     { title: 'Akun Tidak Ditemukan', type: 'error', force: true },
   );
 }

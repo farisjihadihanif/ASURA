@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import time
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Type
 
@@ -590,6 +591,19 @@ def _call_gemini(
     )
 
 
+# Provider yang baru saja gagal dicoba paling akhir agar permintaan tidak menunggu model yang pasti error.
+_PROVIDER_COOLDOWN_UNTIL: Dict[str, float] = {}
+
+
+def _provider_is_cooling(provider: str) -> bool:
+    return _PROVIDER_COOLDOWN_UNTIL.get(provider, 0.0) > time.monotonic()
+
+
+def _mark_provider_failed(provider: str, status_code: Optional[int]) -> None:
+    seconds = 90.0 if status_code == 429 else 300.0
+    _PROVIDER_COOLDOWN_UNTIL[provider] = time.monotonic() + seconds
+
+
 def generate_llm_response(
     *,
     system_instruction: str = "",
@@ -611,6 +625,11 @@ def generate_llm_response(
             provider="none",
             status_code=401,
         )
+
+    # Urutkan ulang: provider sehat dulu, yang sedang cooldown dicoba terakhir (tetap dicoba bila semuanya gagal).
+    providers = [p for p in providers if not _provider_is_cooling(p)] + [
+        p for p in providers if _provider_is_cooling(p)
+    ]
 
     last_error: Optional[LLMProviderError] = None
     for provider in providers:
@@ -686,9 +705,11 @@ def generate_llm_response(
             if want_json and isinstance(getattr(res, "text", None), str) and res.text.strip():
                 res.text = normalize_json_for_schema(res.text, response_schema=response_schema)
             logger.info("LLM sukses via provider=%s model=%s", res.provider, res.model)
+            _PROVIDER_COOLDOWN_UNTIL.pop(provider, None)
             return res
         except LLMProviderError as exc:
             last_error = exc
+            _mark_provider_failed(provider, getattr(exc, "status_code", None))
             logger.warning(
                 "Provider AI '%s' gagal (%s). Mencoba provider cadangan berikutnya jika tersedia.",
                 provider,

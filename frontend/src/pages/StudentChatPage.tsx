@@ -616,7 +616,7 @@ export const StudentChatPage: React.FC = () => {
                   {(canRequestCampusDocs
                     ? [
                         "Saya ingin membuat Surat Keterangan Masih Kuliah.",
-                        "Saya butuh Surat Permohonan Izin Magang ke PT Telkom Indonesia.",
+                        "Saya butuh Surat Permohonan Izin Magang.",
                         "Saya ingin membuat Surat Keterangan Berkelakuan Baik.",
                       ]
                     : [
