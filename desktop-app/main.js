@@ -166,10 +166,50 @@ async function callBackend({ method = "GET", endpoint, path: reqPath, body }) {
   } catch {
     parsed = { detail: text };
   }
+  if (
+    !res.ok &&
+    (res.status === 401 || res.status === 403) &&
+    !isPublicAuthRequest &&
+    session.access
+  ) {
+    // Pastikan penyebabnya sesi/akun (mis. akun dihapus admin), bukan sekadar izin aksi tertentu.
+    const alive = await isSessionAlive();
+    if (!alive) {
+      clearActiveSession();
+      throw new Error("SESSION_INVALID: Akun tidak ditemukan atau sesi telah berakhir.");
+    }
+  }
   if (!res.ok) {
     throw new Error(extractApiError(parsed, `HTTP ${res.status}`));
   }
   return parsed;
+}
+async function isSessionAlive() {
+  try {
+    const current = readSession();
+    if (!current.access) return false;
+    const probe = await fetch(`${API_BASE_URL}/api/accounts/me/`, {
+      headers: { Authorization: `Bearer ${current.access}` },
+    });
+    if (probe.ok) return true;
+    if (probe.status === 401 && current.refresh) {
+      const refRes = await fetch(`${API_BASE_URL}/api/accounts/token/refresh/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh: current.refresh }),
+      });
+      if (refRes.ok) return true;
+    }
+    return !(probe.status === 401 || probe.status === 403 || probe.status === 404);
+  } catch {
+    // Gagal jaringan: jangan mengeluarkan pengguna.
+    return true;
+  }
+}
+function clearActiveSession() {
+  const s = readSession();
+  const rest = (s.accounts || []).filter((a) => a.user?.id !== s.user?.id);
+  writeSession({ access: null, refresh: null, user: null, accounts: rest });
 }
 function showGoogleLoginError(message) {
   pendingGoogleLoginError = message;

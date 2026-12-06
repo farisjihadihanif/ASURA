@@ -120,6 +120,29 @@ function showAgentProgress(mode = 'chat') {
     step.textContent = `${steps[i]}...`;
   }, 2600);
 }
+async function apiCall(request) {
+  try {
+    return await window.asuraAPI.api.call(request);
+  } catch (err) {
+    if (/SESSION_INVALID/.test(String(err?.message || ''))) {
+      handleSessionInvalid();
+      const e = new Error('Sesi berakhir. Silakan masuk kembali.');
+      e.sessionInvalid = true;
+      throw e;
+    }
+    throw err;
+  }
+}
+function handleSessionInvalid() {
+  if (state.sessionInvalid) return;
+  state.sessionInvalid = true;
+  hideAgentProgress();
+  applyAuthState(null);
+  showPopupModal(
+    'Akun Anda tidak ditemukan atau sesinya sudah berakhir (misalnya akun sudah dihapus oleh administrator). Silakan masuk kembali, atau daftar akun baru.',
+    { title: 'Akun Tidak Ditemukan', type: 'error', force: true },
+  );
+}
 function cleanIpcError(err, fallback = 'Terjadi kesalahan.') {
   const raw = typeof err === 'string' ? err : (err?.message || '');
   const stripped = String(raw)
@@ -133,6 +156,8 @@ function hidePopupModal() {
   if (backdrop) backdrop.hidden = true;
 }
 function showPopupModal(message, options = {}) {
+  // Setelah sesi tidak valid, popup lain (mis. "Gagal") tidak boleh menimpa popup "Akun Tidak Ditemukan".
+  if (state.sessionInvalid && !options.force) return;
   const cleanMsg = cleanIpcError(message, 'Terjadi kesalahan.');
   const lower = cleanMsg.toLowerCase();
   const type = options.type || (
@@ -170,7 +195,7 @@ async function uploadCustomSignatureDesktop(requestId) {
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        await window.asuraAPI.api.call({
+        await apiCall({
           method: 'POST',
           endpoint: `/api/surat/requests/${requestId}/upload-signature/`,
           body: { signature_data_uri: String(reader.result || '') },
@@ -319,7 +344,7 @@ function renderActionBar(options = [], force = false) {
 }
 async function loadHistoryList() {
   try {
-    const threads = await window.asuraAPI.api.call({
+    const threads = await apiCall({
       method: 'GET',
       endpoint: '/api/surat/chat/threads/',
     });
@@ -350,7 +375,7 @@ async function loadHistoryList() {
       delBtn.title = 'Hapus riwayat';
       delBtn.onclick = async (e) => {
         e.stopPropagation();
-        await window.asuraAPI.api.call({
+        await apiCall({
           method: 'DELETE',
           endpoint: `/api/surat/chat/${t.thread_id}/`,
         });
@@ -379,6 +404,7 @@ async function closePopup() {
 function applyAuthState(user) {
   state.user = user;
   const loggedIn = Boolean(user);
+  if (loggedIn) state.sessionInvalid = false;
   $('view-login').hidden = loggedIn;
   $('view-register').hidden = true;
   $('view-chat').hidden = !loggedIn || user?.role === 'ADMIN';
@@ -432,7 +458,7 @@ async function initNewThread() {
   state.lastMessagesSig = '';
   state.lastActionSig = '';
   try {
-    const res = await window.asuraAPI.api.call({
+    const res = await apiCall({
       method: 'POST',
       endpoint: '/api/surat/chat/init/',
       body: { title: 'Permohonan Surat (Desktop)' },
@@ -441,7 +467,7 @@ async function initNewThread() {
     appendBubble('Halo, saya ASURA. Sebutkan surat kampus atau surat custom yang ingin kamu buat.');
     state.lastMessagesSig = 'init';
   } catch (err) {
-    appendBubble(`Gagal terhubung ke server ASURA: ${err.message}`);
+    if (!err?.sessionInvalid) appendBubble(`Gagal terhubung ke server ASURA: ${cleanIpcError(err)}`);
   }
 }
 let isRefreshingThread = false;
@@ -449,7 +475,7 @@ async function refreshThreadState(forceRender = false) {
   if (!state.threadId || isRefreshingThread) return;
   isRefreshingThread = true;
   try {
-    const detail = await window.asuraAPI.api.call({
+    const detail = await apiCall({
       method: 'GET',
       endpoint: `/api/surat/chat/${state.threadId}/`,
     });
@@ -500,7 +526,7 @@ async function sendMessage(text) {
   state.lastActionSig = '';
   showAgentProgress('chat');
   try {
-    await window.asuraAPI.api.call({
+    await apiCall({
       method: 'POST',
       endpoint: `/api/surat/chat/${state.threadId}/`,
       body: { message: clean },
@@ -519,7 +545,7 @@ async function createAndIssueSurat() {
   state.lastActionSig = '';
   showAgentProgress('issue');
   try {
-    await window.asuraAPI.api.call({
+    await apiCall({
       method: 'POST',
       endpoint: '/api/surat/request/',
       body: {
@@ -543,7 +569,7 @@ async function updateSignatureModeDesktop(requestId, nextMode) {
     'barcode';
   if (currentMode === nextMode) return;
   try {
-    const res = await window.asuraAPI.api.call({
+    const res = await apiCall({
       method: 'POST',
       endpoint: `/api/surat/requests/${requestId}/signature-mode/`,
       body: { signature_mode: nextMode },
@@ -559,7 +585,7 @@ async function updateSignatureModeDesktop(requestId, nextMode) {
 }
 async function sendEmailInline(requestId, targetEmail) {
   try {
-    await window.asuraAPI.api.call({
+    await apiCall({
       method: 'POST',
       endpoint: `/api/surat/requests/${requestId}/deliver-email/`,
       body: { recipient_email: targetEmail },
@@ -582,7 +608,7 @@ async function printApprovedSurat(requestId) {
       showPopupModal('Dialog cetak ditutup; surat belum dicetak.', { title: 'Cetak Dibatalkan', type: 'info' });
       return;
     }
-    await window.asuraAPI.api.call({
+    await apiCall({
       method: 'POST',
       endpoint: `/api/surat/requests/${requestId}/mark-printed/`,
       body: {},

@@ -163,6 +163,13 @@ def generate_conversational_reply(
             f"Status={latest_request_info.get('status', '-')}, "
             f"NomorResmi={latest_request_info.get('nomor_surat') or '(belum terbit)'}."
         )
+        if latest_request_info.get("is_custom"):
+            req_ctx += (
+                f" Ini Surat Umum (ASURA Created): TIDAK memakai nomor resmi dan tidak perlu persetujuan, jadi jangan membahas nomor/status database kecuali ditanya. "
+                f"Isi surat yang sudah dibuat: Judul='{latest_request_info.get('judul_surat') or '-'}', "
+                f"Penerima='{latest_request_info.get('penerima') or '-'}', "
+                f"Alasan/isi='{latest_request_info.get('isi_ringkas') or '-'}'."
+            )
     if not can_access_campus:
         system_instruction = (
             "Kamu adalah ASURA, asisten pembuatan surat yang sigap, jelas, dan membantu.\n"
@@ -179,6 +186,8 @@ def generate_conversational_reply(
             "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat, mengarang nama penandatangan, atau mengklaim surat sudah terbit jika status database belum APPROVED.\n"
             "6. DILARANG menulis isi/draf surat lengkap, contoh surat, atau template bertanda kurung siku seperti [Nama Lengkap] atau [Tanggal] di dalam obrolan. Draf surat disusun otomatis oleh sistem setelah data terkumpul.\n"
             "7. Jika pengguna ingin dibuatkan surat, bertindaklah sebagai agen: simpulkan sebanyak mungkin dari pesannya, lalu tanyakan HANYA satu atau dua detail yang masih kurang (misalnya nama penerima, tanggal, atau alasan) dengan kalimat ramah dan spesifik. Jika pengguna kebingungan atau bertanya balik, jawab singkat dan arahkan kembali ke detail yang dibutuhkan.\n"
+            "8. Jika pengguna melaporkan KESALAHAN pada surat yang sudah dibuat (judul terpotong, nama salah, penerima salah, isi tidak sesuai), akui dengan singkat dan jujur, JANGAN membantah, JANGAN menyalahkan tampilan obrolan, dan JANGAN mengarang penyebab teknis. Tawarkan memperbaikinya dengan membuat surat baru: minta pengguna menyebutkan ulang judul, penerima, dan alasan yang benar.\n"
+            "9. Bicara seperti rekan kerja yang membantu: hangat, ringkas, spesifik. Jangan menjawab dengan daftar kaku atau kalimat birokratis; jangan menyebut status database, kode status, atau nomor surat kecuali pengguna menanyakannya.\n"
         )
     else:
         system_instruction = (
@@ -195,7 +204,10 @@ def generate_conversational_reply(
             "2. DILARANG menggunakan emoji atau emotikon.\n"
             "3. DILARANG menampilkan kode internal surat dalam tanda kurung atau singkatan kode sistem (seperti SK-MK, SI-MAG, SI-PKL, CUSTOM-UMUM) kepada pengguna; selalu sebutkan nama surat lengkapnya saja.\n"
             "4. Jika mahasiswa bertanya bisa bikin surat apa saja, tampilkan daftar surat di atas dan jelaskan bahwa kamu juga melayani pembuatan Surat Umum (ASURA Created) sesuai kebutuhan.\n"
-            "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat (/Un.02/...), mengarang nama penandatangan, atau mengklaim surat sudah terbit padahal status database masih SUBMITTED/diproses. Penerbitan surat hanya dilakukan otomatis oleh sistem backend, bukan lewat teks percakapan."
+            "5. ANTI-HALUSINASI MUTLAK: DILARANG KERAS meniru format 'Surat Resmi Anda Telah Terbit', mengarang nomor surat (/Un.02/...), mengarang nama penandatangan, atau mengklaim surat sudah terbit padahal status database masih SUBMITTED/diproses. Penerbitan surat hanya dilakukan otomatis oleh sistem backend, bukan lewat teks percakapan.\n"
+            "6. DILARANG menulis isi/draf surat lengkap atau template bertanda kurung siku seperti [Nama Lengkap] di dalam obrolan; draf disusun otomatis oleh sistem setelah data terkumpul.\n"
+            "7. Jika pengguna melaporkan KESALAHAN pada surat yang sudah dibuat (judul terpotong, nama salah, penerima salah, isi tidak sesuai), akui dengan singkat dan jujur, JANGAN membantah, JANGAN menyalahkan tampilan obrolan, dan JANGAN mengarang penyebab teknis. Tawarkan memperbaikinya dengan membuat surat baru.\n"
+            "8. Bicara seperti rekan kerja yang membantu: hangat, ringkas, spesifik. Jangan menyebut status database, kode status, atau nomor surat kecuali pengguna menanyakannya. Saat pengguna bertanya surat apa yang bisa/tidak bisa dibuat, jawab berdasarkan data akademik di atas dan jangan menyatakan semuanya pasti bisa.\n"
         )
     msg_clean = (user_message or "").strip() or "Halo"
     prompt = (

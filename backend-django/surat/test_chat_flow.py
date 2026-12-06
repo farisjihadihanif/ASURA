@@ -121,3 +121,33 @@ class ComplaintNotIntentTests(TestCase):
 
         ensure_campus_surat_types()
         self.assertEqual(detect_intent_dynamically("tolong buatkan surat pernyataan untuk bank"), "CUSTOM-UMUM")
+
+
+class CustomLetterExtractionTests(SimpleTestCase):
+    FIELDS = [
+        {"field": "judul_surat", "label": "Jenis / Perihal Surat"},
+        {"field": "instansi_tujuan", "label": "Tujuan / Penerima Surat"},
+        {"field": "keperluan_surat", "label": "Keperluan / Detail Isi Surat"},
+    ]
+    MSG = (
+        "mau buat surat izin tidak mengikuti perkuliahan mata kuliah Perancangan Komputasi "
+        "Interaktif ke Pak agung Fatwanto krn aku lagi ada Acara Nation Building Djarum"
+    )
+
+    def test_first_message_fills_all_three_slots(self):
+        from surat.services.chat_workflow import extract_composite_slots_deterministically
+
+        got = extract_composite_slots_deterministically(self.MSG, self.FIELDS, {})
+        self.assertEqual(got["instansi_tujuan"], "Pak Agung Fatwanto")
+        self.assertEqual(
+            got["judul_surat"],
+            "Surat Izin Tidak Mengikuti Perkuliahan Mata Kuliah Perancangan Komputasi Interaktif",
+        )
+        self.assertIn("sedang ada Acara Nation Building Djarum".lower(), got["keperluan_surat"].lower())
+        self.assertTrue(got["keperluan_surat"].lower().startswith("saya sedang") or "saya sedang" in got["keperluan_surat"].lower())
+
+    def test_title_not_cut_mid_word(self):
+        from surat.services.custom_letter_ai import normalize_letter_title
+
+        t = normalize_letter_title(self.MSG)
+        self.assertTrue(t.endswith("Interaktif"), t)

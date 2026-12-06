@@ -451,6 +451,9 @@ def handle_incoming_chat_with_redis(
                                 'status': _latest_req.status,
                                 'nomor_surat': _latest_req.nomor_surat_resmi or '',
                                 'is_custom': _kode_lr.startswith('CUSTOM'),
+                                'judul_surat': str((_latest_req.payload_data or {}).get('judul_surat') or ''),
+                                'penerima': str((_latest_req.payload_data or {}).get('instansi_tujuan') or ''),
+                                'isi_ringkas': str((_latest_req.payload_data or {}).get('keperluan_surat') or '')[:200],
                             }
                     except Exception:
                         _latest_req_info = None
@@ -791,6 +794,36 @@ def extract_composite_slots_deterministically(
                 extracted["alasan_pengajuan"] = norm_tujuan
             elif "alasan_pindah" in required_field_keys:
                 extracted["alasan_pindah"] = norm_tujuan
+
+    # 3b. Surat umum: penerima ("ke Pak Agung") dan alasan ("karena/krn ...") dari kalimat bebas.
+    def _formalize(txt: str) -> str:
+        t = re.sub(r"\b(aku|gue|gw|saya)\b", "saya", txt, flags=re.IGNORECASE)
+        t = re.sub(r"\bkrn\b", "karena", t, flags=re.IGNORECASE)
+        t = re.sub(r"\blagi\b", "sedang", t, flags=re.IGNORECASE)
+        return re.sub(r"\s+", " ", t).strip(" .,;")
+
+    if "instansi_tujuan" in required_field_keys and "judul_surat" in required_field_keys:
+        m_rcpt = re.search(
+            r"\b(?:ke|kepada)\s+((?:pak|bu|bapak|ibu|dr\.?|prof\.?|kaprodi|dekan|rektor|ketua|kepala)\b[A-Za-z0-9\.\s]+?)"
+            r"(?=\s+(?:karena|krn|sebab|dikarenakan|lantaran|untuk|dengan|agar|supaya|tanggal|tgl|pada|hari)\b|[,.;\n]|$)",
+            msg,
+            re.IGNORECASE,
+        )
+        if m_rcpt:
+            rcpt = " ".join(w if w.isupper() else w[:1].upper() + w[1:] for w in m_rcpt.group(1).split())
+            if len(rcpt) >= 3:
+                extracted["instansi_tujuan"] = rcpt
+        m_why = re.search(r"\b(?:karena|krn|sebab|dikarenakan|lantaran)\s+(.{4,}?)\s*$", msg, re.IGNORECASE | re.DOTALL)
+        if m_why and "keperluan_surat" in required_field_keys:
+            why = _formalize(m_why.group(1))
+            if len(why) >= 4:
+                extracted["keperluan_surat"] = why[:1].upper() + why[1:]
+        if re.search(r"\bsurat\s+\w+", msg, re.IGNORECASE):
+            from .custom_letter_ai import normalize_letter_title
+
+            _t = normalize_letter_title(msg)
+            if _t:
+                extracted["judul_surat"] = _t
 
     # 4. Instansi Tujuan
     if "instansi_tujuan" in required_field_keys:

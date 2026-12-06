@@ -394,10 +394,12 @@ def format_state2_missing_parameters(nama_surat: str, missing_labels: List[str])
     DILARANG menampilkan parameter yang sudah ada.
     """
     items_text = "\n\n".join(missing_labels)
-    return (
-        f"Untuk melanjutkan pembuatan surat {nama_surat}, Anda harus melampirkan informasi berikut:\n\n"
-        f"{items_text}"
+    intro = (
+        f"Supaya {nama_surat} bisa saya siapkan, saya perlu satu informasi lagi:"
+        if len(missing_labels) == 1
+        else f"Supaya {nama_surat} bisa saya siapkan, saya perlu beberapa informasi berikut:"
     )
+    return f"{intro}\n\n{items_text}"
 
 
 def format_state3_complete_summary(slots_summary: List[Dict[str, str]]) -> str:

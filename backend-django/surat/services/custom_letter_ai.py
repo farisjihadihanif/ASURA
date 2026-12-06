@@ -15,6 +15,10 @@ def normalize_letter_title(text: Any) -> str:
     s = re.sub(r"\(?\bCUSTOM[-_ ]?[A-Z]*\b\)?", "", s, flags=re.IGNORECASE)
     if _GENERIC_TITLE_RE.search(s):
         return ""
+    # "mau buat surat izin ..." -> mulai dari kata "surat" agar kata pembuka tidak ikut jadi judul.
+    _m_surat = re.search(r"\bsurat\s+\S", s, flags=re.IGNORECASE)
+    if _m_surat:
+        s = s[_m_surat.start():]
     s = re.sub(
         r"^(tolong\s+|mohon\s+)?(buatkan|buat|bikinkan|bikin|susunkan|saya\s+(ingin|mau|butuh|perlu)(\s+membuat)?|aku\s+(ingin|mau|butuh)(\s+membuat)?)\s+(sebuah\s+)?",
         "",
@@ -32,7 +36,11 @@ def normalize_letter_title(text: Any) -> str:
         w.lower() if (i > 0 and w.lower() in _TITLE_SMALL_WORDS) else (w if w.isupper() and len(w) > 1 else w[:1].upper() + w[1:].lower())
         for i, w in enumerate(words)
     ]
-    return " ".join(titled)[:80]
+    title = " ".join(titled)
+    if len(title) > 120:
+        # Potong di batas kata, bukan di tengah kata (mis. "Interaktif" jadi "Interak").
+        title = title[:120].rsplit(" ", 1)[0]
+    return title
 
 
 def derive_custom_title(payload: Dict[str, Any], fallback_text: Any = "", default: str = "Surat Pribadi") -> str:
@@ -206,9 +214,20 @@ def generate_custom_letter_body(
             f"{keperluan if keperluan else 'Setiap waktu dan obrolan bersamamu selalu meninggalkan kesan yang berarti bagi saya.'}\n\n"
             f"Besar harapan saya kita bisa saling mengenal lebih dekat dan melangkah bersama ke depannya."
         )
-    return (
-        f"Dengan hormat,\n\n"
-        f"Melalui surat ini, saya ({nama_mhs}) bermaksud menyampaikan {judul.lower()}. "
-        f"{keperluan if keperluan else 'Besar harapan saya maksud ini dapat diterima dengan baik.'}\n\n"
-        f"Demikian surat ini saya buat. Atas perhatian dan waktunya, saya ucapkan terima kasih."
+    isi = keperluan.strip() if keperluan else ""
+    if isi and isi[-1] not in ".!?":
+        isi += "."
+    is_izin = "izin" in judul.lower()
+    pembuka = (
+        f"Saya yang bertanda tangan di bawah ini, {nama_mhs}, dengan ini memohon "
+        f"{judul[0].lower() + judul[1:] if judul else 'izin'}."
+        if is_izin
+        else f"Saya yang bertanda tangan di bawah ini, {nama_mhs}, menyampaikan {judul[0].lower() + judul[1:] if judul else 'surat ini'}."
     )
+    alasan = f"\n\n{isi}" if isi else ""
+    penutup = (
+        "Demikian surat ini saya sampaikan. Atas perhatian dan pengertian Bapak/Ibu, "
+        "saya ucapkan terima kasih."
+    )
+    return f"Dengan hormat,\n\n{pembuka}{alasan}\n\n{penutup}"
+

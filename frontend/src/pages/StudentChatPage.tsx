@@ -828,6 +828,25 @@ export const StudentChatPage: React.FC = () => {
                 rows={1}
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
+                onPaste={(e) => {
+                  // Tempel (Ctrl+V) screenshot/gambar/PDF dari clipboard sebagai lampiran.
+                  const files = Array.from(e.clipboardData?.files || []).filter(
+                    (f) => f.type.startsWith("image/") || f.type === "application/pdf",
+                  );
+                  if (files.length === 0) return;
+                  e.preventDefault();
+                  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+                  setAttachments((prev) => [
+                    ...prev,
+                    ...files.map((f, i) => {
+                      const ext = (f.type.split("/")[1] || "png").replace("jpeg", "jpg");
+                      const generic = !f.name || /^image\.\w+$/i.test(f.name);
+                      return generic
+                        ? new File([f], `tempel-${stamp}-${prev.length + i + 1}.${ext}`, { type: f.type })
+                        : f;
+                    }),
+                  ]);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();

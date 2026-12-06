@@ -555,7 +555,7 @@ class ConversationFlowStructuredStatesTestCase(TestCase):
         )
 
         # Harus memuat format baku State 2
-        self.assertIn("Untuk melanjutkan pembuatan surat Surat Permohonan Izin Tugas Lapangan, Anda harus melampirkan informasi berikut:", reply)
+        self.assertIn("Supaya Surat Permohonan Izin Tugas Lapangan bisa saya siapkan, saya perlu beberapa informasi berikut:", reply)
         self.assertIn("Topik / Mata Kuliah Tugas Lapangan", reply)
         self.assertIn("Tanggal Pelaksanaan", reply)
 
