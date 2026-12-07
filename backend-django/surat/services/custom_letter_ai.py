@@ -165,7 +165,8 @@ def generate_custom_letter_body(
             "1. INI SURAT NON-FORMAL PRIBADI: DILARANG mencantumkan NIM, Nomor Surat, Fakultas, Program Studi, atau istilah birokrasi kampus ('kelengkapan administratif', 'mahasiswa bersangkutan', 'menjadi periksa').\n"
             "2. Gunakan sudut pandang orang pertama ('Saya' / 'Aku') yang natural, hangat, dan terstruktur rapi dalam 2-3 paragraf sesuai tujuan surat.\n"
             "3. JANGAN tulis tanggal di atas, JANGAN tulis 'Yth.' di atas (sudah ada di kiri atas template), dan JANGAN tulis 'Hormat saya' / nama di bawah (sudah ada di blok TTD template).\n"
-            "4. Bebas emoji dan tanpa simbol markdown (** atau `)."
+            "4. DILARANG menulis placeholder dalam kurung siku seperti [tanggal acara] atau [nama]; jika informasi tidak tersedia, tulis kalimat tanpa menyebutnya dan jangan mengarang tanggal atau nama.\n"
+            "5. Bebas emoji dan tanpa simbol markdown (** atau `)."
         )
         prompt = (
             f"Nama Pengirim: {nama_mhs}\n"

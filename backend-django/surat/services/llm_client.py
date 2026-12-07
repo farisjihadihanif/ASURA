@@ -376,10 +376,9 @@ def _describe_images_with_vision(
     for img in image_items[:3]:
         text = ""
         for model in candidates:
-            body = {
+            base_body = {
                 "model": model,
                 "temperature": 0,
-                "max_tokens": 900,
                 "messages": [
                     {
                         "role": "user",
@@ -390,27 +389,40 @@ def _describe_images_with_vision(
                     }
                 ],
             }
-            try:
-                resp = requests.post(
-                    endpoint,
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json=body,
-                    timeout=min(float(timeout or 30), 40.0),
-                )
-                if resp.status_code != 200:
-                    logger.warning("Vision groq (%s) gagal: HTTP %s", model, resp.status_code)
-                    continue
-                choices = resp.json().get("choices") or []
-                text = (
-                    str(((choices[0] or {}).get("message") or {}).get("content") or "").strip()
-                    if choices
-                    else ""
-                )
-                if text:
-                    _WORKING_VISION_MODEL = model
+            # Model reasoning (mis. qwen3) bisa menghabiskan token untuk "berpikir" sehingga content kosong:
+            # beri anggaran besar dan sembunyikan reasoning; ulangi tanpa opsi tambahan bila ditolak (400).
+            attempts = (
+                {**base_body, "max_tokens": 3000, "reasoning_format": "hidden"},
+                {**base_body, "max_tokens": 2000},
+            )
+            for body in attempts:
+                try:
+                    resp = requests.post(
+                        endpoint,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json=body,
+                        timeout=min(float(timeout or 30), 45.0),
+                    )
+                    if resp.status_code == 400 and "reasoning_format" in body:
+                        logger.warning("Vision groq (%s) menolak reasoning_format; ulangi tanpa opsi.", model)
+                        continue
+                    if resp.status_code != 200:
+                        logger.warning("Vision groq (%s) gagal: HTTP %s", model, resp.status_code)
+                        break
+                    choices = resp.json().get("choices") or []
+                    msg = (choices[0] or {}).get("message") or {} if choices else {}
+                    text = str(msg.get("content") or "").strip()
+                    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+                    if text:
+                        _WORKING_VISION_MODEL = model
+                        break
+                    logger.warning("Vision groq (%s) membalas 200 tetapi content kosong.", model)
                     break
-            except Exception as exc:
-                logger.warning("Vision groq (%s) gagal membaca '%s': %s", model, img.get("filename"), exc)
+                except Exception as exc:
+                    logger.warning("Vision groq (%s) gagal membaca '%s': %s", model, img.get("filename"), exc)
+                    break
+            if text:
+                break
         if text:
             chunks.append(f"[ISI LAMPIRAN GAMBAR '{img.get('filename', 'gambar')}']:\n{text[:4000]}")
     return "\n\n".join(chunks)
