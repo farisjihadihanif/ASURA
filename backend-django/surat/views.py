@@ -798,6 +798,19 @@ class ChatSessionMessageAPIView(APIView):
             file_names = ", ".join(getattr(f, "name", "berkas") for f in attachment_files)
             user_msg = f"Berikut dokumen lampiran pendukung yang saya unggah: {file_names}"
 
+        if multimodal_parts or attachment_files:
+            try:
+                from django.core.cache import cache
+                from .services.llm_client import describe_attachments_as_text
+
+                notes = describe_attachments_as_text(multimodal_parts or attachment_files)
+                if notes:
+                    key = f"asura_attach_notes:{thread.id}"
+                    prev = cache.get(key) or ""
+                    cache.set(key, (prev + "\n\n" + notes).strip()[-8000:], 60 * 60)
+            except Exception as exc:
+                logger.warning("Gagal menyimpan catatan lampiran: %s", exc)
+
         reply_message = AutoSuratSessionManager.handle_incoming_message(
             thread_id=str(thread.id),
             user_message=user_msg,
@@ -1041,10 +1054,19 @@ class ChatSessionMessageAPIView(APIView):
                     prompt_ctx += f"\nCatatan Pemohon (khusus surat ini):\n{current_turn_text}"
             else:
                 prompt_ctx = current_turn_text or user_msg or f"Permohonan {surat_label_ctx}"
+            submit_payload = dict(slots)
+            try:
+                from django.core.cache import cache as _cache
+
+                _notes = _cache.get(f"asura_attach_notes:{thread.id}")
+                if _notes:
+                    submit_payload["_lampiran_konteks"] = _notes
+            except Exception:
+                pass
             surat_req, err_resp = _submit_surat_request_for_user(
                 user=request.user,
                 kode_surat_str=intent,
-                payload_data=dict(slots),
+                payload_data=submit_payload,
                 user_prompt_context=prompt_ctx,
                 linked_thread=thread,
                 post_submitted_chat_msg=False,

@@ -206,6 +206,29 @@ def _extract_attachment_material(attachments: Optional[List[Any]]) -> Tuple[str,
     return "\n\n".join(text_chunks), image_items
 
 
+def describe_attachments_as_text(attachments: Optional[List[Any]]) -> str:
+    """Ubah lampiran (PDF/teks/gambar) menjadi catatan teks agar bisa disimpan dan dipakai lintas giliran chat."""
+    if not attachments:
+        return ""
+    try:
+        text, image_items = _extract_attachment_material(attachments)
+    except Exception as exc:
+        logger.warning("Gagal merangkum lampiran: %s", exc)
+        return ""
+    parts = [text] if text else []
+    api_key = _get_setting("GROQ_API_KEY")
+    if image_items and api_key:
+        vision = _describe_images_with_vision(
+            base_url=GROQ_BASE_URL, api_key=api_key, image_items=image_items, timeout=40.0
+        )
+        if vision:
+            parts.append(vision)
+        else:
+            names = ", ".join(i.get("filename", "gambar") for i in image_items)
+            parts.append(f"[Pengguna melampirkan gambar: {names} (isi gambar tidak berhasil dibaca)]")
+    return "\n\n".join(p for p in parts if p).strip()[:8000]
+
+
 def _build_json_schema_instruction(json_schema: Optional[Dict[str, Any]]) -> str:
     if not json_schema:
         return (

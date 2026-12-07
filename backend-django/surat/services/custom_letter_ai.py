@@ -120,6 +120,13 @@ def generate_custom_letter_body(
         or user_prompt_context
         or ""
     ).strip()
+    lampiran = str(payload.get("_lampiran_konteks") or "").strip()
+    lampiran_block = (
+        "\nINFORMASI DARI LAMPIRAN PEMOHON (gunakan fakta nama acara, tanggal, tempat apa adanya; "
+        "jangan mengarang di luar ini):\n" + lampiran[:3500] + "\n"
+        if lampiran
+        else ""
+    )
     hist_text = ""
     if history_messages:
         hist_text = "\n".join(
@@ -148,7 +155,7 @@ def generate_custom_letter_body(
             f"Ditujukan kepada: {tujuan or 'Bapak/Ibu Dosen Pengampu'}\n"
             f"Mata Kuliah / Kegiatan: {kegiatan or keperluan or 'Perkuliahan'}\n"
             f"Waktu Izin: {tanggal_izin}\n"
-            f"Konteks chat:\n{hist_text}\n\n"
+            f"Konteks chat:\n{hist_text}\n{lampiran_block}\n"
             "Tulis isi badan surat izin sakit yang rapi dan sopan:"
         )
     else:
@@ -165,7 +172,7 @@ def generate_custom_letter_body(
             f"Judul / Perihal: {judul}\n"
             f"Penerima: {tujuan or '-'}\n"
             f"Maksud / Isi: {keperluan or judul}\n"
-            f"Konteks chat:\n{hist_text}\n\n"
+            f"Konteks chat:\n{hist_text}\n{lampiran_block}\n"
             "Tulis isi badan surat non-formal yang rapi dan menyentuh/sesuai konteks:"
         )
     try:

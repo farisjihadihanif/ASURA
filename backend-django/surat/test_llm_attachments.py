@@ -62,3 +62,35 @@ class GroqImageAttachmentTests(SimpleTestCase):
                 temperature=0.2, timeout=20, want_json=False, json_schema=None, attachments=[image],
             )
         self.assertEqual(result.text, "ok")
+
+
+class AttachmentContextInLetterTests(SimpleTestCase):
+    def test_attachment_notes_reach_custom_letter_prompt(self):
+        from surat.services import custom_letter_ai
+
+        captured = {}
+
+        def fake_generate(**kwargs):
+            captured["prompt"] = kwargs["prompt"]
+            return SimpleNamespace(text="Saya mohon izin mengikuti Seminar Nasional AI pada 12 Desember 2026.")
+
+        student = SimpleNamespace(user=SimpleNamespace(nama="Akun Tes", role="GENERAL", nip_nim="x"))
+        payload = {
+            "judul_surat": "Surat Izin Tidak Masuk Kuliah",
+            "instansi_tujuan": "Bapak Agung Fatwanto",
+            "keperluan_surat": "Tidak masuk kuliah karena mengikuti acara pada poster",
+            "_lampiran_konteks": "[ISI LAMPIRAN GAMBAR 'poster.png']:\nSEMINAR NASIONAL AI, Sabtu 12 Desember 2026, Aula UIN",
+        }
+        with patch("surat.services.llm_client.generate_llm_response", side_effect=fake_generate), \
+             patch("surat.services.llm_client.has_any_llm_api_key", return_value=True):
+            body = custom_letter_ai.generate_custom_letter_body(student, payload_data=payload, kode_surat="CUSTOM-UMUM")
+
+        self.assertIn("SEMINAR NASIONAL AI", captured["prompt"])
+        self.assertIn("INFORMASI DARI LAMPIRAN", captured["prompt"])
+        self.assertIn("Seminar Nasional AI", body)
+
+    def test_describe_attachments_as_text_reads_pdf_text(self):
+        from surat.services.llm_client import describe_attachments_as_text
+
+        with patch.object(llm_client, "_extract_attachment_material", return_value=("[ISI LAMPIRAN PDF 'a.pdf']:\nUndangan rapat", [])):
+            self.assertIn("Undangan rapat", describe_attachments_as_text([object()]))
