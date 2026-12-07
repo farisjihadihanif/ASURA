@@ -1671,6 +1671,33 @@ class NumberingProviderTestCase(TestCase):
             ai_original_draft="Dengan hormat, kami mengajukan izin magang.",
         )
 
+    def test_public_verify_endpoint_valid_revoked_and_unknown_token(self):
+        from rest_framework.test import APIClient
+        from surat.models import TteSignature
+
+        TteSignature.objects.create(
+            surat_request=self.surat_req,
+            signer=self.lec,
+            hash_document="hash-verify-123",
+            token="tok-verify-123",
+        )
+        client = APIClient()  # tanpa login: endpoint verifikasi harus publik
+
+        ok = client.get("/api/surat/verify/tok-verify-123/")
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.data["status"], "VALID")
+        self.assertEqual(ok.data["tte_info"]["hash_sha256"], "hash-verify-123")
+
+        self.surat_req.admin_lifecycle_status = "VOIDED"
+        self.surat_req.save(update_fields=["admin_lifecycle_status"])
+        revoked = client.get("/api/surat/verify/tok-verify-123/")
+        self.assertEqual(revoked.status_code, 200)
+        self.assertEqual(revoked.data["status"], "REVOKED")
+
+        unknown = client.get("/api/surat/verify/token-palsu/")
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(unknown.data["status"], "INVALID")
+
     def test_local_provider_mode_sets_local_source_and_format(self):
         from django.test import override_settings
 
