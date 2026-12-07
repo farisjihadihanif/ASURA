@@ -1,27 +1,17 @@
-import secrets
 from django.contrib.auth.backends import BaseBackend
-from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.hashers import check_password
 from .models import User
 
 
-def _verify_and_upgrade_password(user: User, raw_password: str) -> bool:
+def _verify_password(user: User, raw_password: str) -> bool:
     stored_password = user.password or ""
     if not stored_password or stored_password.startswith("!"):
         return False
     clean_password = str(raw_password).strip()
     if stored_password.startswith(("pbkdf2_", "argon2$", "bcrypt$", "scrypt$")):
         return check_password(raw_password, stored_password) or check_password(clean_password, stored_password)
-    is_valid = (
-        secrets.compare_digest(stored_password.encode("utf-8"), str(raw_password).encode("utf-8"))
-        or secrets.compare_digest(stored_password.encode("utf-8"), clean_password.encode("utf-8"))
-    )
-    if is_valid:
-        user.password = make_password(clean_password)
-        try:
-            user.save(update_fields=["password"])
-        except Exception:
-            pass
-    return is_valid
+    # Password plaintext lama tidak lagi diterima: perintah harden_passwords (dijalankan tiap deploy) mengubahnya jadi hash.
+    return False
 
 
 class CustomUserAuthBackend(BaseBackend):
@@ -58,7 +48,7 @@ class CustomUserAuthBackend(BaseBackend):
                 candidates = list(active_users.filter(nama__iexact=identifier)[:5])
 
         for candidate in candidates:
-            if _verify_and_upgrade_password(candidate, password):
+            if _verify_password(candidate, password):
                 return candidate
         return None
 

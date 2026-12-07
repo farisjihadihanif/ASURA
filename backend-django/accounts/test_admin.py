@@ -123,12 +123,20 @@ class AdminDashboardApiTests(TestCase):
         self.assertEqual(managed.account_origin, User.AccountOrigin.ADMIN_CREATED)
         self.assertEqual(managed.password, "!")
 
-        forbidden_role_change = self.client.patch(
+        role_change = self.client.patch(
             f"/api/accounts/admin/users/{managed.pk}/",
             {"role": "ADMIN"},
             format="json",
         )
-        self.assertEqual(forbidden_role_change.status_code, 400)
+        self.assertEqual(role_change.status_code, 200)
+        managed.refresh_from_db()
+        self.assertEqual(managed.role, "ADMIN")
+        revert = self.client.patch(
+            f"/api/accounts/admin/users/{managed.pk}/",
+            {"role": "GENERAL"},
+            format="json",
+        )
+        self.assertEqual(revert.status_code, 200)
         managed.refresh_from_db()
         self.assertEqual(managed.role, "GENERAL")
 
@@ -138,12 +146,13 @@ class AdminDashboardApiTests(TestCase):
             kategori="Surat",
         )
         request = SuratRequest.objects.create(account_user=managed, kode_surat=letter_type)
-        deactivated = self.client.delete(
+        # Menonaktifkan akun = PATCH is_active=false (DELETE kini hapus permanen dan wajib konfirmasi).
+        deactivated = self.client.patch(
             f"/api/accounts/admin/users/{managed.pk}/",
-            {"reason": "Akun tidak lagi digunakan"},
+            {"is_active": False, "reason": "Akun tidak lagi digunakan"},
             format="json",
         )
-        self.assertEqual(deactivated.status_code, 200)
+        self.assertEqual(deactivated.status_code, 200, getattr(deactivated, "data", None))
         managed.refresh_from_db()
         self.assertFalse(managed.is_active)
         self.assertEqual(SuratRequest.objects.get(pk=request.pk).account_user_id, managed.pk)

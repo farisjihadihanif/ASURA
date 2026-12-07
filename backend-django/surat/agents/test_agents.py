@@ -156,7 +156,7 @@ class TestLetterAgent(unittest.TestCase):
     def test_load_all_16_catalog_surat_types(self):
         from surat.services.campus_catalog import CAMPUS_SURAT_CATALOG
 
-        self.assertEqual(len(CAMPUS_SURAT_CATALOG), 16)
+        self.assertEqual(len(CAMPUS_SURAT_CATALOG), 13)
         for item in CAMPUS_SURAT_CATALOG:
             kode = item["kode_surat"]
             fields = self.agent.get_required_fields_for_kode(kode)
@@ -763,7 +763,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
                 "status_akademik": "AKTIF",
                 "semester_aktif": 7,
                 "ipk_kumulatif": 3.75,
-                "total_sks_lulus": 120,
+                "total_sks_lulus": 140,
                 "catatan_pelanggaran_etik": False,
                 "status_disiplin_kampus": True,
                 "status_beasiswa_aktif": False,

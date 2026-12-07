@@ -72,11 +72,11 @@ class GoogleOAuthTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
-        self.assertIn("access=", response["Location"])
-        user = User.objects.get(google_sub="google-user-001")
-        self.assertEqual(user.role, "GENERAL")
-        self.assertEqual(user.email, "general@example.com")
-        self.assertEqual(user.account_origin, User.AccountOrigin.APP_REGISTRATION)
+        # Akun Google baru wajib verifikasi OTP email: belum ada token maupun akun sebelum OTP dikonfirmasi.
+        self.assertIn("otp_challenge=", response["Location"])
+        self.assertIn("role=GENERAL", response["Location"])
+        self.assertNotIn("access=", response["Location"])
+        self.assertFalse(User.objects.filter(google_sub="google-user-001").exists())
 
     def test_unverified_email_is_rejected(self):
         params, session = self.begin_login()
@@ -176,7 +176,7 @@ class GoogleOAuthTests(TestCase):
         self.assertEqual(response.status_code, 302)
         user = User.objects.get(google_sub="google-student-001")
         self.assertEqual(user.role, "STUDENT")
-        self.assertEqual(user.nama, "Verified Student")
+        self.assertEqual(user.nama, "Student")  # nama akun yang sudah ada tidak ditimpa dari Google
         self.assertEqual(user.account_origin, User.AccountOrigin.UNKNOWN)
         self.assertEqual(Student.objects.get(nim="NIM-1").user_id, user.pk)
 
@@ -443,8 +443,10 @@ class GoogleDesktopOAuthTests(TestCase):
             format="json",
         )
         self.assertEqual(exchanged.status_code, 200)
-        self.assertEqual(exchanged.data["user"]["role"], "GENERAL")
-        self.assertEqual(exchanged.data["user"]["email"], claims["email"])
+        self.assertTrue(exchanged.data["otp_required"])
+        self.assertEqual(exchanged.data["role"], "GENERAL")
+        self.assertEqual(exchanged.data["email"], claims["email"])
+        self.assertNotIn("access", exchanged.data)
 
         replay = self.client.post(
             "/api/accounts/google/desktop/exchange/",
