@@ -15,12 +15,15 @@ def _resp(text):
 
 
 class GroqImageAttachmentTests(SimpleTestCase):
+    def setUp(self):
+        llm_client._WORKING_VISION_MODEL = None
+
     def test_image_is_read_by_vision_model_and_passed_as_text(self):
         calls = []
 
         def fake_post(url, headers=None, json=None, timeout=None):
             calls.append(json)
-            if "llama-4" in json["model"]:
+            if json["model"] in llm_client._VISION_MODEL_CANDIDATES:
                 return _resp("Seminar Nasional AI, 12 Desember 2026, Aula UIN Sunan Kalijaga")
             return _resp("ok")
 
@@ -50,7 +53,7 @@ class GroqImageAttachmentTests(SimpleTestCase):
 
     def test_vision_failure_falls_back_without_breaking(self):
         def fake_post(url, headers=None, json=None, timeout=None):
-            if "llama-4" in json["model"]:
+            if json["model"] in llm_client._VISION_MODEL_CANDIDATES:
                 return SimpleNamespace(status_code=404, json=lambda: {}, text="no model")
             return _resp("ok")
 
@@ -94,3 +97,25 @@ class AttachmentContextInLetterTests(SimpleTestCase):
 
         with patch.object(llm_client, "_extract_attachment_material", return_value=("[ISI LAMPIRAN PDF 'a.pdf']:\nUndangan rapat", [])):
             self.assertIn("Undangan rapat", describe_attachments_as_text([object()]))
+
+
+class VisionModelFallbackTests(SimpleTestCase):
+    def test_falls_back_to_next_vision_model_when_first_is_404(self):
+        llm_client._WORKING_VISION_MODEL = None
+        tried = []
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            tried.append(json["model"])
+            if json["model"] == llm_client._VISION_MODEL_CANDIDATES[0]:
+                return SimpleNamespace(status_code=404, json=lambda: {}, text="gone")
+            return _resp("Teks poster terbaca")
+
+        item = {"mime_type": "image/png", "data_uri": "data:image/png;base64,AAAA", "filename": "p.png"}
+        with patch.object(llm_client.requests, "post", side_effect=fake_post):
+            out = llm_client._describe_images_with_vision(
+                base_url="https://api.groq.com/openai/v1", api_key="k", image_items=[item], timeout=10
+            )
+        self.assertIn("Teks poster terbaca", out)
+        self.assertGreaterEqual(len(tried), 2)
+        self.assertEqual(llm_client._WORKING_VISION_MODEL, llm_client._VISION_MODEL_CANDIDATES[1])
+        llm_client._WORKING_VISION_MODEL = None

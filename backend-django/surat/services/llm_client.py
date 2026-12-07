@@ -341,6 +341,10 @@ def normalize_json_for_schema(
     return json.dumps(data, ensure_ascii=False)
 
 
+_VISION_MODEL_CANDIDATES = ("qwen/qwen3.8-27b", "meta-llama/llama-4-scout-17b-16e-instruct")
+_WORKING_VISION_MODEL: Optional[str] = None
+
+
 def _describe_images_with_vision(
     *,
     base_url: str,
@@ -351,51 +355,64 @@ def _describe_images_with_vision(
     """Baca isi gambar lampiran (poster/undangan/foto dokumen) lewat model vision Groq.
 
     Model teks utama (mis. gpt-oss) tidak bisa melihat gambar, sehingga gambar diubah
-    lebih dulu menjadi teks. Gagal -> string kosong; alur utama tetap jalan tanpa gambar.
+    lebih dulu menjadi teks. Mencoba beberapa model vision (env GROQ_VISION_MODEL didahulukan)
+    dan mengingat yang berhasil. Gagal -> string kosong; alur utama tetap jalan tanpa gambar.
     """
-    vision_model = str(_get_setting("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct") or "").strip()
-    if not vision_model or not image_items:
+    global _WORKING_VISION_MODEL
+    if not image_items:
         return ""
+    configured = str(_get_setting("GROQ_VISION_MODEL", "") or "").strip()
+    candidates: List[str] = []
+    for m in (_WORKING_VISION_MODEL, configured, *_VISION_MODEL_CANDIDATES):
+        if m and m not in candidates:
+            candidates.append(m)
     endpoint = base_url.rstrip("/") + "/chat/completions"
+    prompt_text = (
+        "Salin semua teks yang terbaca pada gambar ini apa adanya, lalu tulis ringkasan "
+        "informasi penting (nama acara/kegiatan, tanggal, waktu, tempat, penyelenggara, "
+        "nama orang, nomor surat). Jangan menebak hal yang tidak terlihat."
+    )
     chunks: List[str] = []
     for img in image_items[:3]:
-        body = {
-            "model": vision_model,
-            "temperature": 0,
-            "max_tokens": 900,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Salin semua teks yang terbaca pada gambar ini apa adanya, lalu tulis ringkasan "
-                                "informasi penting (nama acara/kegiatan, tanggal, waktu, tempat, penyelenggara, "
-                                "nama orang, nomor surat). Jangan menebak hal yang tidak terlihat."
-                            ),
-                        },
-                        {"type": "image_url", "image_url": {"url": img["data_uri"]}},
-                    ],
-                }
-            ],
-        }
-        try:
-            resp = requests.post(
-                endpoint,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json=body,
-                timeout=min(float(timeout or 30), 40.0),
-            )
-            if resp.status_code != 200:
-                logger.warning("Vision groq (%s) gagal: HTTP %s", vision_model, resp.status_code)
-                continue
-            choices = (resp.json().get("choices") or [])
-            text = str(((choices[0] or {}).get("message") or {}).get("content") or "").strip() if choices else ""
-            if text:
-                chunks.append(f"[ISI LAMPIRAN GAMBAR '{img.get('filename', 'gambar')}']:\n{text[:4000]}")
-        except Exception as exc:
-            logger.warning("Vision groq gagal membaca '%s': %s", img.get("filename"), exc)
+        text = ""
+        for model in candidates:
+            body = {
+                "model": model,
+                "temperature": 0,
+                "max_tokens": 900,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt_text},
+                            {"type": "image_url", "image_url": {"url": img["data_uri"]}},
+                        ],
+                    }
+                ],
+            }
+            try:
+                resp = requests.post(
+                    endpoint,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=body,
+                    timeout=min(float(timeout or 30), 40.0),
+                )
+                if resp.status_code != 200:
+                    logger.warning("Vision groq (%s) gagal: HTTP %s", model, resp.status_code)
+                    continue
+                choices = resp.json().get("choices") or []
+                text = (
+                    str(((choices[0] or {}).get("message") or {}).get("content") or "").strip()
+                    if choices
+                    else ""
+                )
+                if text:
+                    _WORKING_VISION_MODEL = model
+                    break
+            except Exception as exc:
+                logger.warning("Vision groq (%s) gagal membaca '%s': %s", model, img.get("filename"), exc)
+        if text:
+            chunks.append(f"[ISI LAMPIRAN GAMBAR '{img.get('filename', 'gambar')}']:\n{text[:4000]}")
     return "\n\n".join(chunks)
 
 
