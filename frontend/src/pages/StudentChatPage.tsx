@@ -24,6 +24,19 @@ import NotificationBell from "../components/NotificationBell";
 import SuratActionCard from "../components/SuratActionCard";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import AgentProgress from "../components/AgentProgress";
+
+const ACADEMIC_TITLES = new Set([
+  "dr", "drs", "dra", "ir", "prof", "h", "hj", "kh", "ust", "ustadz", "ustadzah", "apt", "ns",
+]);
+
+/** Ambil nama panggilan yang wajar: lewati gelar di depan (Dr., Ir., Prof., H., dst) dan gelar di belakang koma. */
+function displayFirstName(fullName: string): string {
+  const base = (fullName || "").split(",")[0].trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  const first = parts.find((p) => !ACADEMIC_TITLES.has(p.replace(/\./g, "").toLowerCase()));
+  return first || parts[0] || "";
+}
+
 import type {
   ChatActionOption,
   ChatMessageItem,
@@ -660,7 +673,7 @@ export const StudentChatPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-[#27211e]">
-                    Halo, {user.nama.split(" ")[0]}
+                    Halo, {displayFirstName(user.nama)}
                   </h3>
                   <p className="text-xs text-[#857870] mt-1.5 max-w-md mx-auto leading-relaxed">
                     {canRequestCampusDocs
@@ -676,6 +689,12 @@ export const StudentChatPage: React.FC = () => {
                         "Saya ingin membuat Surat Keterangan Masih Kuliah.",
                         "Saya butuh Surat Permohonan Izin Magang.",
                         "Saya ingin membuat Surat Keterangan Berkelakuan Baik.",
+                      ]
+                    : user.role === "LECTURER"
+                    ? [
+                        "Buatkan surat undangan rapat untuk dosen dan staf prodi.",
+                        "Saya ingin membuat surat tugas untuk kegiatan penelitian.",
+                        "Saya ingin membuat surat umum untuk keperluan pribadi.",
                       ]
                     : [
                         "Buatkan surat pribadi untuk mengajukan izin kepada dosen.",
