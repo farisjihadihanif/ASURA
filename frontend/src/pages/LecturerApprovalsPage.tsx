@@ -358,7 +358,9 @@ export const LecturerApprovalsPage: React.FC = () => {
                     Data Atribut Surat
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {Object.entries(detail.payload_data || {}).map(([k, v]) => (
+                    {Object.entries(detail.payload_data || {})
+                      .filter(([k]) => !k.startsWith("_"))
+                      .map(([k, v]) => (
                       <div
                         key={k}
                         className="p-2.5 rounded-xl bg-[#fbf5f0] border border-[#eadfd7]"
