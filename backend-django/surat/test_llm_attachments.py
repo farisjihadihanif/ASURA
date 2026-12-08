@@ -74,7 +74,8 @@ class AttachmentContextInLetterTests(SimpleTestCase):
         captured = {}
 
         def fake_generate(**kwargs):
-            captured["prompt"] = kwargs["prompt"]
+            captured.setdefault("prompt", kwargs["prompt"])
+            captured.setdefault("all", []).append(kwargs["prompt"])
             return SimpleNamespace(text="Saya mohon izin mengikuti Seminar Nasional AI pada 12 Desember 2026.")
 
         student = SimpleNamespace(user=SimpleNamespace(nama="Akun Tes", role="GENERAL", nip_nim="x"))
@@ -91,6 +92,8 @@ class AttachmentContextInLetterTests(SimpleTestCase):
         self.assertIn("SEMINAR NASIONAL AI", captured["prompt"])
         self.assertIn("INFORMASI DARI LAMPIRAN", captured["prompt"])
         self.assertIn("Seminar Nasional AI", body)
+        # Pemeriksaan kedua harus menerima isi lampiran sebagai fakta.
+        self.assertIn("SEMINAR NASIONAL AI", captured["all"][-1])
 
     def test_describe_attachments_as_text_reads_pdf_text(self):
         from surat.services.llm_client import describe_attachments_as_text

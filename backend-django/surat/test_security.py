@@ -297,3 +297,25 @@ class CustomLetterAndTteTests(TestCase):
         from surat.services.route_intent import route_intent_with_ai
         r = route_intent_with_ai("cara verifikasi TTE gimana?")
         self.assertIn("/verify/", r.explanation_or_response)
+
+
+class GroundingTests(TestCase):
+    def test_grounding_returns_draft_when_llm_unavailable(self):
+        from unittest import mock
+        from surat.services import custom_letter_ai as m
+        with mock.patch("surat.services.llm_client.has_any_llm_api_key", return_value=False):
+            self.assertEqual(m.ground_letter_to_facts("Saya melamar.", "Maksud: lamaran"), "Saya melamar.")
+
+    def test_grounding_uses_revision_and_rejects_tiny_output(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        from surat.services import custom_letter_ai as m
+        draft = "Saya melamar sebagai desainer. Saya menguasai Figma dan Adobe XD dengan baik sekali."
+        with mock.patch("surat.services.llm_client.has_any_llm_api_key", return_value=True), \
+                mock.patch("surat.services.llm_client.generate_llm_response",
+                           return_value=SimpleNamespace(text="Saya melamar sebagai desainer.")):
+            self.assertEqual(m.ground_letter_to_facts(draft, "Maksud: lamaran desainer"), "Saya melamar sebagai desainer.")
+        with mock.patch("surat.services.llm_client.has_any_llm_api_key", return_value=True), \
+                mock.patch("surat.services.llm_client.generate_llm_response",
+                           return_value=SimpleNamespace(text="x")):
+            self.assertEqual(m.ground_letter_to_facts(draft, "Maksud: lamaran desainer"), draft)

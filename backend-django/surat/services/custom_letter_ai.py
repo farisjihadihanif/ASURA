@@ -65,6 +65,48 @@ def sanitize_pdf_text(text: Any) -> str:
     return str(text or "").translate(_DASH_TRANSLATION)
 
 
+def ground_letter_to_facts(draft: str, facts: str, api_key: str = "") -> str:
+    """Pemeriksaan kedua: buang klaim yang tidak ada dasarnya pada fakta pengguna.
+
+    Bila LLM gagal atau hasilnya kosong, draf asli dikembalikan (tidak memblokir penerbitan).
+    """
+    draft = str(draft or "").strip()
+    facts = str(facts or "").strip()
+    if not draft or not facts:
+        return draft
+    try:
+        from .llm_client import generate_llm_response, has_any_llm_api_key
+
+        if not has_any_llm_api_key(gemini_api_key_override=api_key or None):
+            return draft
+        resp = generate_llm_response(
+            system_instruction=(
+                "Kamu editor yang menjaga kejujuran isi surat. Tugasmu: periksa DRAF terhadap FAKTA dari pengguna. "
+                "Hapus atau tulis ulang setiap kalimat yang menyebut pengalaman, proyek, workshop, keahlian, alat/software, "
+                "prestasi, agenda, tenggat, kontak, nama, atau detail lain yang TIDAK ada di FAKTA. "
+                "Pertahankan nada sopan dan struktur surat. Jangan menambah detail baru. "
+                "Keluarkan hanya isi surat hasil revisi, tanpa komentar, tanpa markdown, tanpa salam pembuka atau penutup tanda tangan."
+            ),
+            prompt=f"FAKTA dari pengguna:\n{facts}\n\nDRAF:\n{draft}\n\nIsi surat hasil revisi:",
+            temperature=0.0,
+            timeout=20.0,
+            want_json=False,
+            gemini_api_key_override=api_key or None,
+            gemini_models=[
+                getattr(settings, "GEMINI_MODEL_NAME", None),
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+            ],
+        )
+        out = (getattr(resp, "text", "") or "").strip()
+        # Hasil terlalu pendek (<25% draf) dianggap gagal; pakai draf asli.
+        if out and len(out) >= 0.25 * len(draft):
+            return out
+    except Exception:
+        pass
+    return draft
+
+
 def _strip_redundant_header_footer(text: str) -> str:
     text = sanitize_pdf_text(text)
     lines = []
@@ -213,6 +255,9 @@ def generate_custom_letter_body(
             raw_out = (getattr(resp, "text", "") or "").strip()
             if raw_out and "fakultas teknik" not in raw_out.lower() and "mahasiswa bersangkutan" not in raw_out.lower():
                 cleaned = re.sub(r"\*\*(.*?)\*\*", r"\1", raw_out).replace("`", "")
+                if not is_sakit:
+                    facts = f"Perihal: {judul}\nPenerima: {tujuan or '-'}\nMaksud: {keperluan or judul}\nKonteks chat:\n{hist_text}\n{lampiran_block}"
+                    cleaned = ground_letter_to_facts(cleaned, facts, api_key)
                 return _strip_redundant_header_footer(cleaned)
     except Exception:
         pass
