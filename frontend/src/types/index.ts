@@ -195,6 +195,14 @@ export interface VerificationData {
   };
 }
 
+export interface DocumentCheckResult {
+  status: "MATCH" | "MISMATCH" | "REVOKED" | "INVALID" | "error";
+  message: string;
+  nomor_match?: boolean | null;
+  isi_match_persen?: number;
+  alasan?: string[];
+}
+
 export interface AiDraftItem {
   id: number;
   kode_surat: string;

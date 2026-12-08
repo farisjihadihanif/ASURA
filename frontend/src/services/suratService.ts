@@ -7,6 +7,7 @@ import type {
   ChatSessionDetail,
   NotificationItem,
   VerificationData,
+  DocumentCheckResult,
   AiDraftListResponse,
   AiFeedbackMemoryItem,
   AiDraftFeedbackResponse,
@@ -144,6 +145,14 @@ export const suratService = {
   },
   async verifySurat(token: string): Promise<VerificationData> {
     const res = await api.get<VerificationData>(`/api/surat/verify/${token}/`);
+    return res.data;
+  },
+  async verifyDocument(token: string, file: File): Promise<DocumentCheckResult> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await api.post<DocumentCheckResult>(`/api/surat/verify/${token}/document/`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
     return res.data;
   },
   async getMySuratRequests(): Promise<SuratRequestListItem[]> {

@@ -990,7 +990,7 @@ class TestBackendIntegrationBridges(unittest.TestCase):
         with open(surat_views_path, "r", encoding="utf-8") as f:
             views_src = f.read()
         self.assertIn("def post(self, request, pk=None):", views_src)
-        self.assertIn("target=_execute_redraft_agent_worker", views_src)
+        self.assertIn("_execute_redraft_agent_worker", views_src)
         self.assertIn("final_approved_content=final_approved_content", views_src)
 
         # 5. Pastikan workflow_service.py memanggil AgenticMemoryAgent (Fase 3)

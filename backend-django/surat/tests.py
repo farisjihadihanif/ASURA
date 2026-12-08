@@ -1183,14 +1183,12 @@ class V2DirectAutoIssuanceTestCase(TestCase):
         mock_agent.draft_letter.return_value = mock_output
         mock_agent.get_required_fields_for_kode.return_value = self.type_simag.required_payload_fields
 
-        def _sync_thread(target, kwargs=None, daemon=None):
-            m = MagicMock()
-            m.start.side_effect = lambda: target(**(kwargs or {}))
-            return m
+        def _sync_thread(target, **kwargs):
+            target(**kwargs)
 
         self.client.force_authenticate(user=self.user_mhs)
         with self.captureOnCommitCallbacks(execute=True), patch(
-            "surat.views.threading.Thread", side_effect=_sync_thread
+            "surat.views._enqueue_drafting", side_effect=_sync_thread
         ), patch("surat.views.SuratRequestCreateAPIView.get_drafting_agent", return_value=mock_agent):
             res = self.client.post(
                 "/api/surat/request/",
@@ -1244,14 +1242,12 @@ class V2DirectAutoIssuanceTestCase(TestCase):
         mock_agent.draft_letter_with_reflection.return_value = good_output
         mock_agent.get_required_fields_for_kode.return_value = self.type_skmk.required_payload_fields
 
-        def _sync_thread(target, kwargs=None, daemon=None):
-            m = MagicMock()
-            m.start.side_effect = lambda: target(**(kwargs or {}))
-            return m
+        def _sync_thread(target, **kwargs):
+            target(**kwargs)
 
         self.client.force_authenticate(user=self.user_mhs)
         with self.captureOnCommitCallbacks(execute=True), patch(
-            "surat.views.threading.Thread", side_effect=_sync_thread
+            "surat.views._enqueue_drafting", side_effect=_sync_thread
         ), patch("surat.views.SuratRequestCreateAPIView.get_drafting_agent", return_value=mock_agent):
             res_create = self.client.post(
                 "/api/surat/request/",
@@ -1271,7 +1267,7 @@ class V2DirectAutoIssuanceTestCase(TestCase):
         self.assertTrue(Notification.objects.filter(user=self.user_mhs, type="REVISION_REQUIRED", surat_request=surat_req).exists())
 
         with self.captureOnCommitCallbacks(execute=True), patch(
-            "surat.views.threading.Thread", side_effect=_sync_thread
+            "surat.views._enqueue_drafting", side_effect=_sync_thread
         ), patch("surat.views.SuratRequestRedraftAPIView.get_drafting_agent", return_value=mock_agent):
             res_redraft = self.client.post(
                 f"/api/surat/requests/{req_id}/re-draft/",
@@ -1990,7 +1986,7 @@ class GoogleStudentDocumentAccessTests(TestCase):
 
     @patch("surat.services.pdf_generator_safe.generate_and_save_official_pdf", return_value="/tmp/personal.pdf")
     @patch("surat.services.custom_letter_ai.generate_custom_letter_body", return_value="Surat pribadi untuk pengujian.")
-    @patch("surat.views.threading.Thread.start")
+    @patch("surat.views._enqueue_drafting")
     def test_general_user_can_create_custom_request(self, _thread_start, _letter_body, _pdf):
         response = self.submit(self.general_user, "CUSTOM-UMUM")
 

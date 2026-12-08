@@ -154,3 +154,100 @@ class LecturerPrivacyTests(TestCase):
         self.assertIsNone(out["user_prompt_context"])
         self.assertNotIn("_lampiran_konteks", out["payload_data"])
         self.assertEqual(out["payload_data"]["keperluan"], "x")
+
+
+class DocumentIntegrityTests(TestCase):
+    BODY = (
+        "Dengan ini menerangkan bahwa Faris Jihadi Hanif Lubis adalah mahasiswa aktif pada semester ini. "
+        "Surat ini dibuat untuk keperluan pengajuan beasiswa kampus."
+    )
+
+    def _pdf(self, text):
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=A4)
+        y = 800
+        for line in text.split("\n"):
+            c.drawString(50, y, line)
+            y -= 16
+        c.save()
+        return buf.getvalue()
+
+    def setUp(self):
+        self.faculty = Faculty.objects.create(id="F-INT", nama_fakultas="Sains")
+        self.dept = Department.objects.create(id="P-INT", fakultas=self.faculty, nama_prodi="Informatika")
+        user = User.objects.create(id="u-int", nama="Faris", role="STUDENT", password="!", nip_nim="N-INT")
+        stu = Student.objects.create(nim="N-INT", user=user, fakultas=self.faculty, prodi=self.dept, semester_aktif=5, tahun_masuk=2022, tahun_akademik="2026/2027")
+        stype = SuratType.objects.create(kode_surat="SK-MK", nama_surat="SK Masih Kuliah")
+        self.req = SuratRequest.objects.create(
+            student=stu, kode_surat=stype, status=SuratStatus.APPROVED,
+            nomor_surat_resmi="014/Un.02/TST/12/2026", final_approved_content=self.BODY,
+        )
+        TteSignature.objects.create(surat_request=self.req, hash_document="h", token="tok-int")
+        self.client = APIClient()
+
+    def _post(self, raw):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        f = SimpleUploadedFile("surat.pdf", raw, content_type="application/pdf")
+        return self.client.post("/api/surat/verify/tok-int/document/", {"file": f}, format="multipart")
+
+    def test_original_pdf_matches_even_with_different_line_breaks(self):
+        text = "Nomor: 014/Un.02/TST/12/2026\n" + self.BODY.replace(". ", ".\n").replace("adalah ", "adalah\n")
+        res = self._post(self._pdf(text))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["status"], "MATCH", res.data)
+
+    def test_modified_body_is_detected(self):
+        text = "Nomor: 014/Un.02/TST/12/2026\n" + self.BODY.replace("beasiswa kampus", "pinjaman bank besar")
+        res = self._post(self._pdf(text))
+        self.assertEqual(res.data["status"], "MISMATCH")
+
+    def test_changed_number_is_detected(self):
+        text = "Nomor: 999/Un.02/TST/12/2026\n" + self.BODY
+        res = self._post(self._pdf(text))
+        self.assertEqual(res.data["status"], "MISMATCH")
+        self.assertFalse(res.data["nomor_match"])
+
+    def test_rejects_non_pdf_and_unknown_token(self):
+        self.assertEqual(self._post(b"bukan pdf").status_code, 400)
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        f = SimpleUploadedFile("a.pdf", b"%PDF-1.4", content_type="application/pdf")
+        res = self.client.post("/api/surat/verify/palsu/document/", {"file": f}, format="multipart")
+        self.assertEqual(res.status_code, 404)
+
+
+class DraftingQueueTests(TestCase):
+    def test_workers_are_bounded_and_extra_jobs_wait(self):
+        import threading
+        import time
+        from surat import views
+
+        running, peak, lock = [0], [0], threading.Lock()
+        done = threading.Event()
+
+        def job(i):
+            with lock:
+                running[0] += 1
+                peak[0] = max(peak[0], running[0])
+            time.sleep(0.05)
+            with lock:
+                running[0] -= 1
+
+        futures = [views._enqueue_drafting(job, i=i) for i in range(views._DRAFTING_MAX_WORKERS * 3)]
+        for f in futures:
+            f.result(timeout=10)
+        self.assertLessEqual(peak[0], views._DRAFTING_MAX_WORKERS)
+        self.assertEqual(running[0], 0)
+
+    def test_failing_job_does_not_break_queue(self):
+        from surat import views
+
+        def boom():
+            raise RuntimeError("x")
+
+        views._enqueue_drafting(boom).result(timeout=5)
+        self.assertEqual(views._enqueue_drafting(lambda: 1).result(timeout=5), None)

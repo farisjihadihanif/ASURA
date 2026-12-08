@@ -317,6 +317,25 @@ def _finalize_ready_draft_in_worker(
         )
 
 
+# Antrean penyusunan surat: jumlah pekerja dibatasi agar lonjakan permintaan tidak membuka puluhan thread
+# sekaligus (memori Render free tier kecil dan kuota LLM terbatas). Permintaan lebih dari kapasitas menunggu
+# dengan status SUBMITTED dan diproses berurutan.
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
+
+_DRAFTING_MAX_WORKERS = max(1, int(os.environ.get("DRAFTING_MAX_WORKERS", "3") or 3))
+_DRAFTING_EXECUTOR = _ThreadPoolExecutor(max_workers=_DRAFTING_MAX_WORKERS, thread_name_prefix="asura-draft")
+
+
+def _enqueue_drafting(target, **kwargs):
+    def _run():
+        try:
+            target(**kwargs)
+        except Exception:  # pragma: no cover - worker sudah menangani error sendiri
+            logger.exception("Worker penyusunan surat berhenti tak terduga")
+
+    return _DRAFTING_EXECUTOR.submit(_run)
+
+
 _ACTIVE_DRAFTING_REQUEST_IDS: set[int] = set()
 _ACTIVE_DRAFTING_LOCK = threading.Lock()
 
@@ -1503,18 +1522,14 @@ def _submit_surat_request_for_user(
         action="SURAT_SUBMITTED_FOR_AI_DRAFTING",
     )
 
-    worker_thread = threading.Thread(
-        target=_execute_drafting_agent_worker,
-        kwargs={
-            "surat_request_id": surat_req.id,
-            "user_prompt_context": surat_req.user_prompt_context,
-            "kode_surat": surat_type.kode_surat,
-            "student_metadata": student_metadata,
-            "agent": agent,
-        },
-        daemon=True,
+    _enqueue_drafting(
+        _execute_drafting_agent_worker,
+        surat_request_id=surat_req.id,
+        user_prompt_context=surat_req.user_prompt_context,
+        kode_surat=surat_type.kode_surat,
+        student_metadata=student_metadata,
+        agent=agent,
     )
-    worker_thread.start()
     return surat_req, None
 
 
@@ -1570,22 +1585,18 @@ class SuratRequestRedraftAPIView(APIView):
         surat_req.status = SuratStatus.SUBMITTED
         surat_req.save(update_fields=["user_prompt_context", "payload_data", "status"])
 
-        worker_thread = threading.Thread(
-            target=_execute_redraft_agent_worker,
-            kwargs={
-                "surat_request_id": surat_req.id,
-                "user_prompt_context": additional_context,
-                "kode_surat": surat_req.kode_surat.kode_surat,
-                "previous_draft": previous_draft,
-                "previous_payload": previous_payload,
-                "previous_score": int(surat_req.self_critique_score or 0),
-                "revision_notes": list(surat_req.revision_notes or []),
-                "student_metadata": student_metadata,
-                "agent": self.get_drafting_agent(),
-            },
-            daemon=True,
+        _enqueue_drafting(
+            _execute_redraft_agent_worker,
+            surat_request_id=surat_req.id,
+            user_prompt_context=additional_context,
+            kode_surat=surat_req.kode_surat.kode_surat,
+            previous_draft=previous_draft,
+            previous_payload=previous_payload,
+            previous_score=int(surat_req.self_critique_score or 0),
+            revision_notes=list(surat_req.revision_notes or []),
+            student_metadata=student_metadata,
+            agent=self.get_drafting_agent(),
         )
-        worker_thread.start()
 
         return Response(
             {
@@ -1971,6 +1982,53 @@ class SuratVerifyAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class SuratVerifyDocumentAPIView(APIView):
+    """Publik: cocokkan berkas PDF yang dipegang pengguna dengan surat terdaftar (berdasarkan token TTE)."""
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def post(self, request, token):
+        from django.core.cache import cache
+        from .services.document_integrity import MAX_PDF_BYTES, compare_document, extract_pdf_text
+
+        ip = (request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip() or request.META.get("REMOTE_ADDR", "x"))
+        key = f"verify_doc_rl:{ip}"
+        hits = cache.get(key, 0)
+        if hits >= 20:
+            return Response({"status": "error", "message": "Terlalu banyak pemeriksaan. Coba lagi beberapa menit lagi."}, status=429)
+        cache.set(key, hits + 1, 600)
+
+        tte_sig = TteSignature.objects.select_related("surat_request", "surat_request__kode_surat").filter(token=token).first()
+        if tte_sig is None:
+            return Response({"status": "INVALID", "message": "Token verifikasi tidak ditemukan di sistem."}, status=404)
+        surat_req = tte_sig.surat_request
+        if str(getattr(surat_req, "admin_lifecycle_status", "") or "") == "VOIDED":
+            return Response({"status": "REVOKED", "message": "Dokumen ini telah dibatalkan administrator."}, status=200)
+
+        upload = request.FILES.get("file")
+        if upload is None:
+            return Response({"status": "error", "message": "Unggah berkas PDF pada field 'file'."}, status=400)
+        if upload.size > MAX_PDF_BYTES:
+            return Response({"status": "error", "message": "Ukuran berkas maksimal 5 MB."}, status=400)
+        raw = upload.read()
+        if not raw.startswith(b"%PDF"):
+            return Response({"status": "error", "message": "Berkas harus berformat PDF."}, status=400)
+        try:
+            pdf_text = extract_pdf_text(raw)
+        except Exception as exc:
+            logger.info("Verifikasi berkas gagal dibaca: %s", exc)
+            return Response({"status": "error", "message": "Berkas PDF tidak dapat dibaca."}, status=400)
+
+        result = compare_document(surat_req, pdf_text)
+        result["status"] = "MATCH" if result["match"] else "MISMATCH"
+        result["message"] = (
+            "Isi berkas sesuai dengan surat yang terdaftar di ASURA."
+            if result["match"]
+            else "Isi berkas TIDAK sesuai dengan surat terdaftar. " + " ".join(result["alasan"])
+        )
+        return Response(result, status=200)
 
 
 class LecturerAiDraftListAPIView(APIView):

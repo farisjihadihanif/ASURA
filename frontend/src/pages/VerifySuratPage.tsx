@@ -2,16 +2,35 @@ import React, { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ShieldCheck, ShieldAlert, ArrowLeft } from "lucide-react";
 import suratService from "../services/suratService";
-import type { VerificationData } from "../types";
+import type { VerificationData, DocumentCheckResult } from "../types";
 
 export const VerifySuratPage: React.FC = () => {
   const { token } = useParams<{ token?: string }>();
   const [inputToken, setInputToken] = useState(token || "");
   const [result, setResult] = useState<VerificationData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [docResult, setDocResult] = useState<DocumentCheckResult | null>(null);
+  const [docLoading, setDocLoading] = useState(false);
+
+  const checkDocument = async (file: File | undefined) => {
+    if (!file || !inputToken.trim()) return;
+    setDocLoading(true);
+    setDocResult(null);
+    try {
+      setDocResult(await suratService.verifyDocument(inputToken.trim(), file));
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        "Berkas tidak dapat diperiksa. Pastikan berupa PDF maksimal 5 MB.";
+      setDocResult({ status: "error", message: msg });
+    } finally {
+      setDocLoading(false);
+    }
+  };
 
   const checkToken = async (tok: string) => {
     if (!tok.trim()) return;
+    setDocResult(null);
     setLoading(true);
     try {
       const data = await suratService.verifySurat(tok.trim());
@@ -104,6 +123,46 @@ export const VerifySuratPage: React.FC = () => {
                   Penandatangan:{" "}
                   <strong>{result.tte_info?.penandatangan}</strong>
                 </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {result?.status === "VALID" && (
+          <div className="p-4 rounded-2xl border border-[#eadfd7] bg-[#fbf5f0] space-y-2">
+            <div className="text-xs font-bold text-[#27211e]">
+              Cocokkan berkas PDF yang Anda pegang
+            </div>
+            <p className="text-[11px] text-[#857870]">
+              Unggah PDF surat untuk memastikan nomor dan isinya tidak diubah. Berkas hanya dibaca untuk
+              pemeriksaan dan tidak disimpan.
+            </p>
+            <input
+              type="file"
+              accept="application/pdf"
+              disabled={docLoading}
+              onChange={(e) => void checkDocument(e.target.files?.[0])}
+              className="block w-full text-xs text-[#27211e] file:mr-3 file:rounded-lg file:border-0 file:bg-[#27211e] file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white"
+            />
+            {docLoading && <p className="text-xs text-[#857870]">Memeriksa berkas...</p>}
+            {docResult && (
+              <div
+                className={`p-3 rounded-xl border text-xs ${
+                  docResult.status === "MATCH"
+                    ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+                    : "bg-rose-50 border-rose-200 text-rose-900"
+                }`}
+              >
+                <div className="font-bold">
+                  {docResult.status === "MATCH" ? "Berkas SESUAI" : "Berkas TIDAK SESUAI"}
+                </div>
+                <p className="mt-1">{docResult.message}</p>
+                {typeof docResult.isi_match_persen === "number" && (
+                  <p className="mt-1 opacity-80">
+                    Kecocokan isi: {docResult.isi_match_persen}%
+                    {docResult.nomor_match === false ? " · nomor surat berbeda" : ""}
+                  </p>
+                )}
               </div>
             )}
           </div>
