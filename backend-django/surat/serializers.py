@@ -211,6 +211,23 @@ class SuratRequestDetailSerializer(serializers.ModelSerializer):
         pdata = obj.payload_data if isinstance(obj.payload_data, dict) else {}
         return normalize_signature_mode(pdata.get("_signature_mode"))
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Privasi: dosen hanya perlu data surat, bukan kutipan percakapan/isi lampiran pemohon.
+        request = self.context.get("request")
+        viewer = getattr(request, "user", None)
+        if getattr(viewer, "role", "") == "LECTURER":
+            own = (
+                getattr(instance, "account_user_id", None) == getattr(viewer, "pk", None)
+                or getattr(getattr(instance.requester_lecturer, "user", None), "pk", None) == getattr(viewer, "pk", None)
+            )
+            if not own:
+                data["user_prompt_context"] = None
+                pdata = data.get("payload_data")
+                if isinstance(pdata, dict):
+                    data["payload_data"] = {k: v for k, v in pdata.items() if k != "_lampiran_konteks"}
+        return data
+
     class Meta:
         model = SuratRequest
         fields = [

@@ -501,3 +501,21 @@ class GoogleDesktopOAuthTests(TestCase):
 
         self.assertIn("error=oauth_state_invalid", response["Location"])
         post.assert_not_called()
+
+
+class KnownDefaultPasswordTests(TestCase):
+    def test_seed_default_password_is_rejected_but_custom_password_works(self):
+        from django.contrib.auth.hashers import make_password
+        from accounts.backends import CustomUserAuthBackend
+
+        User.objects.create(
+            id="u-default-pw", nama="Dosen Seed", role="LECTURER",
+            email="dosen.seed@example.com", password=make_password("asura123"),
+        )
+        User.objects.create(
+            id="u-custom-pw", nama="Dosen Aman", role="LECTURER",
+            email="dosen.aman@example.com", password=make_password("Rahasia-Kuat-77"),
+        )
+        backend = CustomUserAuthBackend()
+        self.assertIsNone(backend.authenticate(None, username="dosen.seed@example.com", password="asura123"))
+        self.assertIsNotNone(backend.authenticate(None, username="dosen.aman@example.com", password="Rahasia-Kuat-77"))

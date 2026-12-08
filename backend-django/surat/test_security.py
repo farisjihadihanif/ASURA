@@ -134,3 +134,23 @@ class VerifyVoidedLetterTests(TestCase):
         req.save(update_fields=["admin_lifecycle_status"])
         res = client.get("/api/surat/verify/tok-valid/")
         self.assertEqual(res.data["status"], "REVOKED")
+
+
+class LecturerPrivacyTests(TestCase):
+    def test_lecturer_does_not_get_chat_excerpt_or_attachment_text_of_others(self):
+        from rest_framework.test import APIRequestFactory
+        from surat.serializers import SuratRequestDetailSerializer
+        from types import SimpleNamespace
+
+        owner = SimpleNamespace(pk="owner-1")
+        viewer = SimpleNamespace(pk="lec-1", role="LECTURER")
+        req_obj = SimpleNamespace(account_user_id="owner-1", requester_lecturer=None)
+        ser = SuratRequestDetailSerializer()
+        ser._context = {"request": SimpleNamespace(user=viewer)}
+        base = {"user_prompt_context": "pesan mahasiswa", "payload_data": {"keperluan": "x", "_lampiran_konteks": "isi poster"}}
+        from rest_framework import serializers as drf
+        with patch.object(drf.ModelSerializer, "to_representation", return_value=dict(base)):
+            out = ser.to_representation(req_obj)
+        self.assertIsNone(out["user_prompt_context"])
+        self.assertNotIn("_lampiran_konteks", out["payload_data"])
+        self.assertEqual(out["payload_data"]["keperluan"], "x")

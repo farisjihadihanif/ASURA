@@ -26,7 +26,8 @@ from accounts.campus_master import (
 from accounts.provenance import has_deterministic_seed_signature
 from surat.services.campus_catalog import ensure_campus_surat_types
 
-DEFAULT_PW_HASH = make_password("asura123")
+# Password tidak dapat dipakai (unusable): akun seed login via Google atau password yang diatur admin.
+DEFAULT_PW_HASH = make_password(None)
 
 
 def _stable_nonip_key(fakultas_id: str, nama_lengkap: str) -> str:

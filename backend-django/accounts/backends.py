@@ -3,11 +3,17 @@ from django.contrib.auth.hashers import check_password
 from .models import User
 
 
+KNOWN_DEFAULT_PASSWORDS = {"asura123"}
+
+
 def _verify_password(user: User, raw_password: str) -> bool:
     stored_password = user.password or ""
     if not stored_password or stored_password.startswith("!"):
         return False
     clean_password = str(raw_password).strip()
+    # Password awal data seed diketahui publik (ada di repo): tidak boleh dipakai login.
+    if raw_password in KNOWN_DEFAULT_PASSWORDS or clean_password in KNOWN_DEFAULT_PASSWORDS:
+        return False
     if stored_password.startswith(("pbkdf2_", "argon2$", "bcrypt$", "scrypt$")):
         return check_password(raw_password, stored_password) or check_password(clean_password, stored_password)
     # Password plaintext lama tidak lagi diterima: perintah harden_passwords (dijalankan tiap deploy) mengubahnya jadi hash.
