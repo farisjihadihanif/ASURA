@@ -38,8 +38,11 @@ def create_tte_signature(surat_request, signer=None):
     )
 
     from django.conf import settings
-    base_url = str(getattr(settings, "PUBLIC_VERIFY_BASE_URL", "https://auto-surat-backend.onrender.com")).rstrip("/")
-    qr_code_url = f"{base_url}/surat/verify/{token}/"
+    # QR membuka halaman verifikasi web (tampilan rapi), bukan JSON mentah dari backend.
+    page_url = str(
+        getattr(settings, "PUBLIC_VERIFY_PAGE_URL", "") or "https://asura-autosurat.vercel.app/verify"
+    ).rstrip("/")
+    qr_code_url = f"{page_url}/{token}"
 
     return {
         "instance": tte_instance,
