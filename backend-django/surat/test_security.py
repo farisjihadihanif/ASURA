@@ -251,3 +251,26 @@ class DraftingQueueTests(TestCase):
 
         views._enqueue_drafting(boom).result(timeout=5)
         self.assertEqual(views._enqueue_drafting(lambda: 1).result(timeout=5), None)
+
+
+class DateYearAndIntentTests(TestCase):
+    def test_explicit_year_overrides_wrong_llm_year(self):
+        from surat.services.chat_workflow import normalize_and_validate_date_slot
+        msg = "magang 5 Januari sampai 5 April 2027"
+        self.assertEqual(normalize_and_validate_date_slot("2026-01-05", msg), "2027-01-05")
+        self.assertEqual(normalize_and_validate_date_slot("2026-04-05", msg), "2027-04-05")
+
+    def test_relative_next_month_keeps_next_year(self):
+        from datetime import date
+        from unittest import mock
+        from surat.services.chat_workflow import normalize_and_validate_date_slot
+        with mock.patch("django.utils.timezone.localdate", return_value=date(2026, 12, 8)), \
+                mock.patch("surat.services.chat_workflow.get_current_year", return_value=2026):
+            out = normalize_and_validate_date_slot("2027-01-01", "mulai bulan depan selama 3 bulan 1 januari")
+        self.assertEqual(out, "2027-01-01")
+
+    def test_single_generic_word_does_not_pick_official_letter(self):
+        from surat.services.detect_intent import detect_intent_dynamically
+        self.assertNotEqual(
+            detect_intent_dynamically("buatkan surat maaf karena telat ngumpulin tugas"), "SI-TL"
+        )

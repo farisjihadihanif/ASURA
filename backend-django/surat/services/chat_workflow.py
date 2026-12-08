@@ -109,6 +109,37 @@ def is_out_of_context_message(user_message: str) -> bool:
     return False
 
 
+def _resolve_year(month: int, day: int, llm_year, explicit_years, current_year: int) -> int:
+    """Pilih tahun yang benar: tahun eksplisit pengguna, atau tebakan wajar bila tidak disebut."""
+    from datetime import date as dt_date, timedelta
+
+    if explicit_years:
+        years = [int(y) for y in explicit_years]
+        if llm_year in years:
+            return llm_year
+        return years[-1]
+    try:
+        today = dt_date.today()
+        try:
+            from django.utils import timezone
+            today = timezone.localdate()
+        except Exception:
+            pass
+        # Tanggal relatif ("bulan depan") yang jatuh tahun depan: percaya tahun dari model
+        # bila masih dalam ~4 bulan ke depan.
+        if llm_year == current_year + 1:
+            cand = dt_date(llm_year, month, day)
+            if today <= cand <= today + timedelta(days=120):
+                return llm_year
+        # Tanggal tanpa tahun yang sudah lewat jauh (> 6 bulan) berarti tahun depan.
+        cand = dt_date(current_year, month, day)
+        if cand < today - timedelta(days=180):
+            return current_year + 1
+    except ValueError:
+        pass
+    return current_year
+
+
 def normalize_and_validate_date_slot(
     raw_value: Any,
     user_message: str,
@@ -142,8 +173,8 @@ def normalize_and_validate_date_slot(
     m_iso = re.match(r'^(\d{4})-(\d{1,2})-(\d{1,2})$', text)
     if m_iso:
         year, month, day = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
-        if not user_specified_year:
-            year = current_year
+        if not has_attachments:
+            year = _resolve_year(month, day, year, explicit_years, current_year)
         try:
             dt_date(year, month, day)
             return f"{year:04d}-{month:02d}-{day:02d}"
@@ -155,7 +186,7 @@ def normalize_and_validate_date_slot(
     if m_named and m_named.group(2).lower() in MONTH_MAP:
         day = int(m_named.group(1))
         month = MONTH_MAP[m_named.group(2).lower()]
-        year = int(m_named.group(3)) if (m_named.group(3) and user_specified_year) else current_year
+        year = int(m_named.group(3)) if (m_named.group(3) and user_specified_year) else _resolve_year(month, day, None, explicit_years, current_year)
         try:
             dt_date(year, month, day)
             return f"{year:04d}-{month:02d}-{day:02d}"
