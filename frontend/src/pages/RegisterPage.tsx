@@ -169,7 +169,7 @@ export const RegisterPage: React.FC = () => {
                   autoCapitalize="none"
                   spellCheck={false}
                   maxLength={50}
-                  placeholder="contoh: faris.lubis (dipakai untuk login selain email)"
+                  placeholder="contoh: nama.belakang (dipakai untuk login selain email)"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                 />

@@ -332,7 +332,7 @@ export default function AccountSettingsPage() {
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  placeholder="contoh: faris.lubis"
+                  placeholder="contoh: nama.belakang"
                 />
               </label>
 
