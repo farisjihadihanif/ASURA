@@ -159,6 +159,8 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
 - "AMBIGUOUS": jika permintaan surat masih samar dan ada beberapa kemungkinan kode.
 - "OUT_OF_CONTEXT": jika sama sekali tidak berkaitan dengan persuratan.
 
+Aturan penting: pilih kode katalog HANYA bila jenis suratnya benar-benar sama dengan nama surat di katalog. Jangan memilih kode hanya karena satu kata kebetulan sama (misal kata "tugas" pada "telat ngumpulin tugas" BUKAN Surat Izin Tugas Lapangan). Surat pribadi seperti surat maaf, permohonan, pernyataan, atau izin tidak hadir memakai "CUSTOM-UMUM".
+
 Katalog Surat:
 {catalog_text}
 Pesan Pengguna:
