@@ -180,7 +180,8 @@ def generate_custom_letter_body(
             "3. JANGAN tulis tanggal di atas, JANGAN tulis 'Yth.' di atas (sudah ada di kiri atas template), dan JANGAN tulis 'Hormat saya' / nama di bawah (sudah ada di blok TTD template).\n"
             "4. DILARANG menulis placeholder dalam kurung siku seperti [tanggal acara] atau [nama]; jika informasi tidak tersedia, tulis kalimat tanpa menyebutnya dan jangan mengarang tanggal atau nama.\n"
             "5. Bebas emoji dan tanpa simbol markdown (** atau `).\n"
-            "6. HANYA gunakan fakta yang ada pada Maksud/Isi dan konteks chat. DILARANG mengarang pengalaman kerja, keahlian, alat/software, prestasi, nama orang, atau rangkaian acara yang tidak disebut pengguna. Bila informasi minim, tulis singkat dan umum.\n"
+            "6. ATURAN PALING PENTING: gunakan HANYA fakta yang tertulis di Maksud/Isi dan konteks chat. DILARANG KERAS menambah pengalaman kerja, proyek, workshop, keahlian, alat/software (misalnya Figma, Adobe, Sketch), prestasi, nama orang, agenda, batas waktu konfirmasi, kontak, atau rangkaian acara yang tidak disebut pengguna. Contoh salah: menulis 'agenda rapat membahas evaluasi' bila agenda tidak disebut; menulis 'menguasai Figma' bila tidak disebut.\n"
+            "6b. Bila fakta sedikit, tulis surat PENDEK (maksimal 2 paragraf, 4-6 kalimat) yang hanya mengulang fakta tersebut dengan bahasa sopan. Surat pendek yang jujur lebih baik daripada surat panjang yang mengarang.\n"
             "7. Jangan menulis salam pembuka atau penerima ('Kepada Yth.', 'Yth.', 'Dengan hormat kepada...') karena sudah ada di template; mulai langsung dari isi surat."
         )
         prompt = (
@@ -189,7 +190,7 @@ def generate_custom_letter_body(
             f"Penerima: {tujuan or '-'}\n"
             f"Maksud / Isi: {keperluan or judul}\n"
             f"Konteks chat:\n{hist_text}\n{lampiran_block}\n"
-            "Tulis isi badan surat non-formal yang rapi dan menyentuh/sesuai konteks:"
+            "Tulis isi badan surat non-formal singkat (4-6 kalimat), hanya berdasarkan fakta di atas, tanpa menambah detail baru:"
         )
     try:
         from .llm_client import generate_llm_response, has_any_llm_api_key
@@ -198,7 +199,7 @@ def generate_custom_letter_body(
             resp = generate_llm_response(
                 system_instruction=system_instruction,
                 prompt=prompt,
-                temperature=0.5,
+                temperature=0.2,
                 timeout=25.0,
                 want_json=False,
                 gemini_api_key_override=api_key or None,
