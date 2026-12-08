@@ -274,3 +274,26 @@ class DateYearAndIntentTests(TestCase):
         self.assertNotEqual(
             detect_intent_dynamically("buatkan surat maaf karena telat ngumpulin tugas"), "SI-TL"
         )
+
+
+class CustomLetterAndTteTests(TestCase):
+    def test_sanitize_replaces_odd_hyphens(self):
+        from surat.services.custom_letter_ai import sanitize_pdf_text
+        self.assertEqual(sanitize_pdf_text("semester ke‑7 alat–alat"), "semester ke-7 alat-alat")
+
+    def test_strip_removes_duplicate_salutation(self):
+        from surat.services.custom_letter_ai import _strip_redundant_header_footer
+        out = _strip_redundant_header_footer("Kepada Yth. Bapak HRD\nYth. Bapak HRD\nSaya melamar posisi desainer.")
+        self.assertEqual(out, "Saya melamar posisi desainer.")
+
+    def test_tte_question_gets_fixed_answer(self):
+        from surat.services.route_intent import route_intent_with_ai, IntentCategoryEnum
+        r = route_intent_with_ai("bagaimana cara verifikasi TTE pada surat?")
+        self.assertEqual(r.category, IntentCategoryEnum.GREETING_OR_CHITCHAT)
+        self.assertIn("QR Code", r.explanation_or_response)
+        self.assertIn("/verify", r.explanation_or_response)
+
+    def test_tte_answer_reaches_chat_user(self):
+        from surat.services.route_intent import route_intent_with_ai
+        r = route_intent_with_ai("cara verifikasi TTE gimana?")
+        self.assertIn("/verify/", r.explanation_or_response)

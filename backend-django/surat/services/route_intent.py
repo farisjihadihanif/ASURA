@@ -73,6 +73,20 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
     cleaned_msg = (user_message or "").strip()
     if cleaned_msg and not attachments:
         low_msg = cleaned_msg.lower()
+        if any(k in low_msg for k in ("tte", "tanda tangan elektronik", "tanda tangan digital", "qr code", "barcode")) and any(
+            k in low_msg for k in ("verifikasi", "memverifikasi", "validasi", "keaslian", "asli", "cek", "scan", "pindai")
+        ) and not any(k in low_msg for k in ("buatkan", "bikinkan", "buat surat", "bikin surat")):
+            return IntentRouterOutput(
+                category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
+                kode_surat=None,
+                explanation_or_response=(
+                    "Untuk memverifikasi keaslian surat dari ASURA, pindai QR Code pada surat dengan kamera ponsel. "
+                    "QR Code membuka halaman verifikasi ASURA (/verify/...) yang menampilkan status VALID, nomor surat, dan penandatangan. "
+                    "Pada halaman itu kamu juga bisa mengunggah berkas PDF surat untuk dicocokkan dengan arsip resmi: "
+                    "hasilnya SESUAI bila isinya sama, atau TIDAK SESUAI bila ada yang diubah. "
+                    "Verifikasi ini berjalan di halaman ASURA sendiri, bukan lewat ikon tanda tangan di aplikasi pembaca PDF."
+                ),
+            )
         if any(
             q in low_msg
             for q in (

@@ -236,7 +236,8 @@ def _build_safe_official_fallback_body(
     )
 
 def clean_letter_body_text(raw_isi: str, is_custom: bool = False) -> str:
-    text = html_escape(str(raw_isi or "").replace("`", "").strip(), quote=False)
+    from .custom_letter_ai import sanitize_pdf_text
+    text = html_escape(sanitize_pdf_text(raw_isi).replace("`", "").strip(), quote=False)
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text).replace("*", "")
     if is_custom:
         text = _strip_redundant_header_footer(text)

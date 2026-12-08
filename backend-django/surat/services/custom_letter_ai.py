@@ -53,7 +53,20 @@ def derive_custom_title(payload: Dict[str, Any], fallback_text: Any = "", defaul
     return default
 
 
+_DASH_TRANSLATION = {
+    0x2010: "-", 0x2011: "-", 0x2012: "-", 0x2013: "-", 0x2014: "-", 0x2212: "-",
+    0x00AD: None, 0x200B: None, 0x200C: None, 0x200D: None, 0xFEFF: None,
+    0x25A0: None, 0x25A1: None, 0xFFFD: None,
+}
+
+
+def sanitize_pdf_text(text: Any) -> str:
+    """Ganti tanda hubung/karakter khusus yang tampil sebagai kotak di PDF."""
+    return str(text or "").translate(_DASH_TRANSLATION)
+
+
 def _strip_redundant_header_footer(text: str) -> str:
+    text = sanitize_pdf_text(text)
     lines = []
     for raw in str(text or "").splitlines():
         s = raw.strip()
@@ -61,7 +74,7 @@ def _strip_redundant_header_footer(text: str) -> str:
             lines.append("")
             continue
         # Buang baris kop/nomor/tanggal/blok TTD ganda yang sudah dirender template PDF
-        if re.match(r"^(Nomor\s*:|Perihal\s*:|Yogyakarta,\s*\d+|Hormat\s+(saya|kami)\s*,?|Pemohon\s*,?|NIM\.?\s*[:.]?\s*[A-Z0-9]+)", s, flags=re.IGNORECASE):
+        if re.match(r"^(Nomor\s*:|Perihal\s*:|Yogyakarta,\s*\d+|Hormat\s+(saya|kami)\s*,?|Kepada\s+Yth|Yth\.?\s|Pemohon\s*,?|NIM\.?\s*[:.]?\s*[A-Z0-9]+)", s, flags=re.IGNORECASE):
             continue
         lines.append(raw.rstrip())
     cleaned = "\n".join(lines).strip()
@@ -166,7 +179,9 @@ def generate_custom_letter_body(
             "2. Gunakan sudut pandang orang pertama ('Saya' / 'Aku') yang natural, hangat, dan terstruktur rapi dalam 2-3 paragraf sesuai tujuan surat.\n"
             "3. JANGAN tulis tanggal di atas, JANGAN tulis 'Yth.' di atas (sudah ada di kiri atas template), dan JANGAN tulis 'Hormat saya' / nama di bawah (sudah ada di blok TTD template).\n"
             "4. DILARANG menulis placeholder dalam kurung siku seperti [tanggal acara] atau [nama]; jika informasi tidak tersedia, tulis kalimat tanpa menyebutnya dan jangan mengarang tanggal atau nama.\n"
-            "5. Bebas emoji dan tanpa simbol markdown (** atau `)."
+            "5. Bebas emoji dan tanpa simbol markdown (** atau `).\n"
+            "6. HANYA gunakan fakta yang ada pada Maksud/Isi dan konteks chat. DILARANG mengarang pengalaman kerja, keahlian, alat/software, prestasi, nama orang, atau rangkaian acara yang tidak disebut pengguna. Bila informasi minim, tulis singkat dan umum.\n"
+            "7. Jangan menulis salam pembuka atau penerima ('Kepada Yth.', 'Yth.', 'Dengan hormat kepada...') karena sudah ada di template; mulai langsung dari isi surat."
         )
         prompt = (
             f"Nama Pengirim: {nama_mhs}\n"

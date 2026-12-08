@@ -474,6 +474,10 @@ def handle_incoming_chat_with_redis(
             IntentCategoryEnum.GREETING_OR_CHITCHAT,
             IntentCategoryEnum.OUT_OF_CONTEXT,
         ):
+            # Jawaban tetap (FAQ verifikasi TTE) dari router dipakai apa adanya, tanpa LLM.
+            _faq = router_result.explanation_or_response or ""
+            if "/verify/" in _faq:
+                return _faq
             try:
                 from .conversational_ai import generate_conversational_reply, _build_factual_status_reply
 
