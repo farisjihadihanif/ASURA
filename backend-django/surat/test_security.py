@@ -319,3 +319,23 @@ class GroundingTests(TestCase):
                 mock.patch("surat.services.llm_client.generate_llm_response",
                            return_value=SimpleNamespace(text="x")):
             self.assertEqual(m.ground_letter_to_facts(draft, "Maksud: lamaran desainer"), draft)
+
+
+class RecipientExtractionTests(TestCase):
+    FIELDS = [{"field": "instansi_tujuan"}, {"field": "judul_surat"}, {"field": "keperluan_surat"}]
+
+    def _extract(self, msg):
+        from surat.services.chat_workflow import extract_composite_slots_deterministically
+        return extract_composite_slots_deterministically(msg, self.FIELDS, {})
+
+    def test_untuk_bapak_is_recognized_as_recipient(self):
+        out = self._extract("buatkan surat undangan rapat himpunan untuk Bapak Agung, hari Senin 14 Desember 2026")
+        self.assertEqual(out.get("instansi_tujuan"), "Bapak Agung")
+
+    def test_ke_pak_still_works(self):
+        out = self._extract("buat surat izin sakit ke Pak Agung karena demam")
+        self.assertEqual(out.get("instansi_tujuan"), "Pak Agung")
+
+    def test_untuk_keperluan_is_not_a_recipient(self):
+        out = self._extract("buatkan surat pernyataan untuk keperluan beasiswa")
+        self.assertNotIn("instansi_tujuan", out)

@@ -860,7 +860,7 @@ def extract_composite_slots_deterministically(
 
     if "instansi_tujuan" in required_field_keys and "judul_surat" in required_field_keys:
         m_rcpt = re.search(
-            r"\b(?:ke|kepada)\s+((?:pak|bu|bapak|ibu|dr\.?|prof\.?|kaprodi|dekan|rektor|ketua|kepala)\b[A-Za-z0-9\.\s]+?)"
+            r"\b(?:ke|kepada|untuk|buat)\s+((?:pak|bu|bapak|ibu|dr\.?|prof\.?|kaprodi|dekan|rektor|ketua|kepala)\b[A-Za-z0-9\.\s]+?)"
             r"(?=\s+(?:karena|krn|sebab|dikarenakan|lantaran|untuk|dengan|agar|supaya|tanggal|tgl|pada|hari|dalam|di|matkul|mata\s+kuliah|mk|kelas|alasan|soalnya|krena)\b|\s*[,.;\n(]|$)",
             msg,
             re.IGNORECASE,

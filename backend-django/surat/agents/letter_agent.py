@@ -606,6 +606,7 @@ class SuratDraftingAgent:
         user_prompt: str,
         response_schema: Type[BaseModel],
         attachments: Optional[List[Any]] = None,
+        temperature: float = 0.2,
     ) -> Any:
         """
         Memanggil LLM dengan Structured Outputs (mendukung teks & dokumen Multimodal),
@@ -634,7 +635,7 @@ class SuratDraftingAgent:
                         response = generate_llm_response(
                             system_instruction=system_prompt,
                             prompt=user_prompt,
-                            temperature=0.2,
+                            temperature=temperature,
                             timeout=self.timeout_seconds,
                             want_json=True,
                             json_schema=json_schema,
@@ -660,14 +661,14 @@ class SuratDraftingAgent:
                 system_instruction=system_prompt,
                 response_mime_type="application/json",
                 response_json_schema=json_schema,
-                temperature=0.2,
+                temperature=temperature,
             )
         except ImportError:
             config = {
                 "system_instruction": system_prompt,
                 "response_mime_type": "application/json",
                 "response_json_schema": json_schema,
-                "temperature": 0.2,
+                "temperature": temperature,
             }
 
         response: Any = None
@@ -1362,6 +1363,7 @@ class SuratDraftingAgent:
                     user_prompt=extraction_prompt,
                     response_schema=payload_schema_cls,
                     attachments=attachments,
+                    temperature=0.0,
                 )
                 llm_invoked_successfully = True
                 raw_dump = parsed_model.model_dump(mode="json")
