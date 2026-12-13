@@ -292,6 +292,7 @@ class CustomLetterAndTteTests(TestCase):
         self.assertEqual(r.category, IntentCategoryEnum.GREETING_OR_CHITCHAT)
         self.assertIn("QR Code", r.explanation_or_response)
         self.assertIn("/verify", r.explanation_or_response)
+        self.assertIn("Tanda Tangan Elektronik", r.explanation_or_response)
 
     def test_tte_answer_reaches_chat_user(self):
         from surat.services.route_intent import route_intent_with_ai

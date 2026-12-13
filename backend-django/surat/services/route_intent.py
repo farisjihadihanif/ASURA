@@ -80,6 +80,8 @@ def route_intent_with_ai(user_message: str, attachments: Optional[List[Any]] = N
                 category=IntentCategoryEnum.GREETING_OR_CHITCHAT,
                 kode_surat=None,
                 explanation_or_response=(
+                    "TTE (Tanda Tangan Elektronik) adalah tanda tangan dalam bentuk data elektronik yang menyatakan surat disahkan oleh penandatangannya; "
+                    "pada surat ASURA, TTE ditampilkan sebagai QR Code. "
                     "Untuk memverifikasi keaslian surat dari ASURA, pindai QR Code pada surat dengan kamera ponsel. "
                     "QR Code membuka halaman verifikasi ASURA (/verify/...) yang menampilkan status VALID, nomor surat, dan penandatangan. "
                     "Pada halaman itu kamu juga bisa mengunggah berkas PDF surat untuk dicocokkan dengan arsip resmi: "
