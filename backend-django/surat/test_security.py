@@ -251,3 +251,92 @@ class DraftingQueueTests(TestCase):
 
         views._enqueue_drafting(boom).result(timeout=5)
         self.assertEqual(views._enqueue_drafting(lambda: 1).result(timeout=5), None)
+
+
+class DateYearAndIntentTests(TestCase):
+    def test_explicit_year_overrides_wrong_llm_year(self):
+        from surat.services.chat_workflow import normalize_and_validate_date_slot
+        msg = "magang 5 Januari sampai 5 April 2027"
+        self.assertEqual(normalize_and_validate_date_slot("2026-01-05", msg), "2027-01-05")
+        self.assertEqual(normalize_and_validate_date_slot("2026-04-05", msg), "2027-04-05")
+
+    def test_relative_next_month_keeps_next_year(self):
+        from datetime import date
+        from unittest import mock
+        from surat.services.chat_workflow import normalize_and_validate_date_slot
+        with mock.patch("django.utils.timezone.localdate", return_value=date(2026, 12, 8)), \
+                mock.patch("surat.services.chat_workflow.get_current_year", return_value=2026):
+            out = normalize_and_validate_date_slot("2027-01-01", "mulai bulan depan selama 3 bulan 1 januari")
+        self.assertEqual(out, "2027-01-01")
+
+    def test_single_generic_word_does_not_pick_official_letter(self):
+        from surat.services.detect_intent import detect_intent_dynamically
+        self.assertNotEqual(
+            detect_intent_dynamically("buatkan surat maaf karena telat ngumpulin tugas"), "SI-TL"
+        )
+
+
+class CustomLetterAndTteTests(TestCase):
+    def test_sanitize_replaces_odd_hyphens(self):
+        from surat.services.custom_letter_ai import sanitize_pdf_text
+        self.assertEqual(sanitize_pdf_text("semester ke‑7 alat–alat"), "semester ke-7 alat-alat")
+
+    def test_strip_removes_duplicate_salutation(self):
+        from surat.services.custom_letter_ai import _strip_redundant_header_footer
+        out = _strip_redundant_header_footer("Kepada Yth. Bapak HRD\nYth. Bapak HRD\nSaya melamar posisi desainer.")
+        self.assertEqual(out, "Saya melamar posisi desainer.")
+
+    def test_tte_question_gets_fixed_answer(self):
+        from surat.services.route_intent import route_intent_with_ai, IntentCategoryEnum
+        r = route_intent_with_ai("bagaimana cara verifikasi TTE pada surat?")
+        self.assertEqual(r.category, IntentCategoryEnum.GREETING_OR_CHITCHAT)
+        self.assertIn("QR Code", r.explanation_or_response)
+        self.assertIn("/verify", r.explanation_or_response)
+        self.assertIn("Tanda Tangan Elektronik", r.explanation_or_response)
+
+    def test_tte_answer_reaches_chat_user(self):
+        from surat.services.route_intent import route_intent_with_ai
+        r = route_intent_with_ai("cara verifikasi TTE gimana?")
+        self.assertIn("/verify/", r.explanation_or_response)
+
+
+class GroundingTests(TestCase):
+    def test_grounding_returns_draft_when_llm_unavailable(self):
+        from unittest import mock
+        from surat.services import custom_letter_ai as m
+        with mock.patch("surat.services.llm_client.has_any_llm_api_key", return_value=False):
+            self.assertEqual(m.ground_letter_to_facts("Saya melamar.", "Maksud: lamaran"), "Saya melamar.")
+
+    def test_grounding_uses_revision_and_rejects_tiny_output(self):
+        from unittest import mock
+        from types import SimpleNamespace
+        from surat.services import custom_letter_ai as m
+        draft = "Saya melamar sebagai desainer. Saya menguasai Figma dan Adobe XD dengan baik sekali."
+        with mock.patch("surat.services.llm_client.has_any_llm_api_key", return_value=True), \
+                mock.patch("surat.services.llm_client.generate_llm_response",
+                           return_value=SimpleNamespace(text="Saya melamar sebagai desainer.")):
+            self.assertEqual(m.ground_letter_to_facts(draft, "Maksud: lamaran desainer"), "Saya melamar sebagai desainer.")
+        with mock.patch("surat.services.llm_client.has_any_llm_api_key", return_value=True), \
+                mock.patch("surat.services.llm_client.generate_llm_response",
+                           return_value=SimpleNamespace(text="x")):
+            self.assertEqual(m.ground_letter_to_facts(draft, "Maksud: lamaran desainer"), draft)
+
+
+class RecipientExtractionTests(TestCase):
+    FIELDS = [{"field": "instansi_tujuan"}, {"field": "judul_surat"}, {"field": "keperluan_surat"}]
+
+    def _extract(self, msg):
+        from surat.services.chat_workflow import extract_composite_slots_deterministically
+        return extract_composite_slots_deterministically(msg, self.FIELDS, {})
+
+    def test_untuk_bapak_is_recognized_as_recipient(self):
+        out = self._extract("buatkan surat undangan rapat himpunan untuk Bapak Agung, hari Senin 14 Desember 2026")
+        self.assertEqual(out.get("instansi_tujuan"), "Bapak Agung")
+
+    def test_ke_pak_still_works(self):
+        out = self._extract("buat surat izin sakit ke Pak Agung karena demam")
+        self.assertEqual(out.get("instansi_tujuan"), "Pak Agung")
+
+    def test_untuk_keperluan_is_not_a_recipient(self):
+        out = self._extract("buatkan surat pernyataan untuk keperluan beasiswa")
+        self.assertNotIn("instansi_tujuan", out)

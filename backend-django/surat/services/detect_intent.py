@@ -12,6 +12,8 @@ STOP_WORDS = {
     "keterangan", "izin", "ijin", "pengantar", "rekomendasi",
 }
 
+GENERIC_WORDS = {"tugas", "akhir", "mata", "kuliah"}
+
 # Tepat 13 jenis surat resmi autosurat.uin-suka.ac.id + CUSTOM-SAKIT
 EXPLICIT_PHRASE_MAPPINGS = [
     # Izin pribadi (tidak hadir/ikut kegiatan) = surat umum, bukan surat kampus resmi.
@@ -79,7 +81,11 @@ def detect_intent_dynamically(user_message: str) -> Optional[str]:
             tk for tk in re.findall(r'\w+', surat.nama_surat.lower())
             if tk not in STOP_WORDS and len(tk) > 2
         ]
-        score = sum(3 for tk in nama_tokens if tk in user_tokens)
+        # Kata terlalu umum ("tugas", "kuliah") tidak boleh memicu surat resmi sendirian.
+        matched = sum(1 for tk in nama_tokens if tk in user_tokens and tk not in GENERIC_WORDS)
+        if matched == 0:
+            continue
+        score = 3 * matched
         if score > best_score:
             best_score = score
             best_surat = surat.kode_surat

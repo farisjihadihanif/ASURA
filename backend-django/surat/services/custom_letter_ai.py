@@ -53,7 +53,62 @@ def derive_custom_title(payload: Dict[str, Any], fallback_text: Any = "", defaul
     return default
 
 
+_DASH_TRANSLATION = {
+    0x2010: "-", 0x2011: "-", 0x2012: "-", 0x2013: "-", 0x2014: "-", 0x2212: "-",
+    0x00AD: None, 0x200B: None, 0x200C: None, 0x200D: None, 0xFEFF: None,
+    0x25A0: None, 0x25A1: None, 0xFFFD: None,
+}
+
+
+def sanitize_pdf_text(text: Any) -> str:
+    """Ganti tanda hubung/karakter khusus yang tampil sebagai kotak di PDF."""
+    return str(text or "").translate(_DASH_TRANSLATION)
+
+
+def ground_letter_to_facts(draft: str, facts: str, api_key: str = "") -> str:
+    """Pemeriksaan kedua: buang klaim yang tidak ada dasarnya pada fakta pengguna.
+
+    Bila LLM gagal atau hasilnya kosong, draf asli dikembalikan (tidak memblokir penerbitan).
+    """
+    draft = str(draft or "").strip()
+    facts = str(facts or "").strip()
+    if not draft or not facts:
+        return draft
+    try:
+        from .llm_client import generate_llm_response, has_any_llm_api_key
+
+        if not has_any_llm_api_key(gemini_api_key_override=api_key or None):
+            return draft
+        resp = generate_llm_response(
+            system_instruction=(
+                "Kamu editor yang menjaga kejujuran isi surat. Tugasmu: periksa DRAF terhadap FAKTA dari pengguna. "
+                "Hapus atau tulis ulang setiap kalimat yang menyebut pengalaman, proyek, workshop, keahlian, alat/software, "
+                "prestasi, agenda, tenggat, kontak, nama, atau detail lain yang TIDAK ada di FAKTA. "
+                "Pertahankan nada sopan dan struktur surat. Jangan menambah detail baru. "
+                "Keluarkan hanya isi surat hasil revisi, tanpa komentar, tanpa markdown, tanpa salam pembuka atau penutup tanda tangan."
+            ),
+            prompt=f"FAKTA dari pengguna:\n{facts}\n\nDRAF:\n{draft}\n\nIsi surat hasil revisi:",
+            temperature=0.0,
+            timeout=20.0,
+            want_json=False,
+            gemini_api_key_override=api_key or None,
+            gemini_models=[
+                getattr(settings, "GEMINI_MODEL_NAME", None),
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+            ],
+        )
+        out = (getattr(resp, "text", "") or "").strip()
+        # Hasil terlalu pendek (<25% draf) dianggap gagal; pakai draf asli.
+        if out and len(out) >= 0.25 * len(draft):
+            return out
+    except Exception:
+        pass
+    return draft
+
+
 def _strip_redundant_header_footer(text: str) -> str:
+    text = sanitize_pdf_text(text)
     lines = []
     for raw in str(text or "").splitlines():
         s = raw.strip()
@@ -61,7 +116,7 @@ def _strip_redundant_header_footer(text: str) -> str:
             lines.append("")
             continue
         # Buang baris kop/nomor/tanggal/blok TTD ganda yang sudah dirender template PDF
-        if re.match(r"^(Nomor\s*:|Perihal\s*:|Yogyakarta,\s*\d+|Hormat\s+(saya|kami)\s*,?|Pemohon\s*,?|NIM\.?\s*[:.]?\s*[A-Z0-9]+)", s, flags=re.IGNORECASE):
+        if re.match(r"^(Nomor\s*:|Perihal\s*:|Yogyakarta,\s*\d+|Hormat\s+(saya|kami)\s*,?|Kepada\s+Yth|Yth\.?\s|Pemohon\s*,?|NIM\.?\s*[:.]?\s*[A-Z0-9]+)", s, flags=re.IGNORECASE):
             continue
         lines.append(raw.rstrip())
     cleaned = "\n".join(lines).strip()
@@ -166,7 +221,10 @@ def generate_custom_letter_body(
             "2. Gunakan sudut pandang orang pertama ('Saya' / 'Aku') yang natural, hangat, dan terstruktur rapi dalam 2-3 paragraf sesuai tujuan surat.\n"
             "3. JANGAN tulis tanggal di atas, JANGAN tulis 'Yth.' di atas (sudah ada di kiri atas template), dan JANGAN tulis 'Hormat saya' / nama di bawah (sudah ada di blok TTD template).\n"
             "4. DILARANG menulis placeholder dalam kurung siku seperti [tanggal acara] atau [nama]; jika informasi tidak tersedia, tulis kalimat tanpa menyebutnya dan jangan mengarang tanggal atau nama.\n"
-            "5. Bebas emoji dan tanpa simbol markdown (** atau `)."
+            "5. Bebas emoji dan tanpa simbol markdown (** atau `).\n"
+            "6. ATURAN PALING PENTING: gunakan HANYA fakta yang tertulis di Maksud/Isi dan konteks chat. DILARANG KERAS menambah pengalaman kerja, proyek, workshop, keahlian, alat/software (misalnya Figma, Adobe, Sketch), prestasi, nama orang, agenda, batas waktu konfirmasi, kontak, atau rangkaian acara yang tidak disebut pengguna. Contoh salah: menulis 'agenda rapat membahas evaluasi' bila agenda tidak disebut; menulis 'menguasai Figma' bila tidak disebut.\n"
+            "6b. Bila fakta sedikit, tulis surat PENDEK (maksimal 2 paragraf, 4-6 kalimat) yang hanya mengulang fakta tersebut dengan bahasa sopan. Surat pendek yang jujur lebih baik daripada surat panjang yang mengarang.\n"
+            "7. Jangan menulis salam pembuka atau penerima ('Kepada Yth.', 'Yth.', 'Dengan hormat kepada...') karena sudah ada di template; mulai langsung dari isi surat."
         )
         prompt = (
             f"Nama Pengirim: {nama_mhs}\n"
@@ -174,7 +232,7 @@ def generate_custom_letter_body(
             f"Penerima: {tujuan or '-'}\n"
             f"Maksud / Isi: {keperluan or judul}\n"
             f"Konteks chat:\n{hist_text}\n{lampiran_block}\n"
-            "Tulis isi badan surat non-formal yang rapi dan menyentuh/sesuai konteks:"
+            "Tulis isi badan surat non-formal singkat (4-6 kalimat), hanya berdasarkan fakta di atas, tanpa menambah detail baru:"
         )
     try:
         from .llm_client import generate_llm_response, has_any_llm_api_key
@@ -183,7 +241,7 @@ def generate_custom_letter_body(
             resp = generate_llm_response(
                 system_instruction=system_instruction,
                 prompt=prompt,
-                temperature=0.5,
+                temperature=0.2,
                 timeout=25.0,
                 want_json=False,
                 gemini_api_key_override=api_key or None,
@@ -197,6 +255,9 @@ def generate_custom_letter_body(
             raw_out = (getattr(resp, "text", "") or "").strip()
             if raw_out and "fakultas teknik" not in raw_out.lower() and "mahasiswa bersangkutan" not in raw_out.lower():
                 cleaned = re.sub(r"\*\*(.*?)\*\*", r"\1", raw_out).replace("`", "")
+                if not is_sakit:
+                    facts = f"Perihal: {judul}\nPenerima: {tujuan or '-'}\nMaksud: {keperluan or judul}\nKonteks chat:\n{hist_text}\n{lampiran_block}"
+                    cleaned = ground_letter_to_facts(cleaned, facts, api_key)
                 return _strip_redundant_header_footer(cleaned)
     except Exception:
         pass
