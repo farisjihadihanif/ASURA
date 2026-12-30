@@ -4,6 +4,8 @@ Asisten AI untuk pengajuan surat administrasi kampus. Mahasiswa cukup **mengobro
 
 Dokumentasi lengkap (latar belakang, definisi, teknologi, struktur, alur): [`docs/DOKUMENTASI.md`](docs/DOKUMENTASI.md)
 
+Laporan teknis tools, arsitektur LLM, dan sinkronisasi SIA: [`docs/LAPORAN_TEKNIS_ASURA.md`](docs/LAPORAN_TEKNIS_ASURA.md) · versi PDF lengkap dengan diagram: [`docs/Laporan_Teknis_ASURA.pdf`](docs/Laporan_Teknis_ASURA.pdf)
+
 ## Komponen
 
 | Folder | Isi |
