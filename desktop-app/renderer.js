@@ -256,6 +256,8 @@ function cleanIpcError(err, fallback = 'Terjadi kesalahan.') {
 function hidePopupModal() {
   const backdrop = $('asura-modal-backdrop');
   if (backdrop) backdrop.hidden = true;
+  // Pengguna sudah menutup popup sesi berakhir: popup berikutnya (mis. Login Gagal) harus boleh tampil.
+  state.sessionInvalid = false;
 }
 function showPopupModal(message, options = {}) {
   // Setelah sesi tidak valid, popup lain (mis. "Gagal") tidak boleh menimpa popup "Akun Tidak Ditemukan".
